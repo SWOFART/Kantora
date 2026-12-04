@@ -1,0 +1,252 @@
+import {
+  readDataSource,
+  readNonEmptyString,
+  readObject,
+  type RecordDataSource,
+} from '../../../../packages/contracts/src/canonical-json.mts';
+import {
+  parseX402PaymentProof,
+  type ResearchSignalPurchaseRequest,
+} from '../../../../packages/contracts/src/research-x402.mts';
+import type { DurableIngestionStore } from '../ingestion/event-store.mts';
+import {
+  SourceAuthorizationError,
+  type LinkAttributionInput,
+  type SourceAuthContext,
+  type TrustedSourceStore,
+} from '../ingestion/trusted-sources.mts';
+import type { ResearchKeyRing } from '../research/signer.mts';
+import type { ResearchX402Service } from '../research/x402-service.mts';
+
+export interface ResearchHttpDependencies {
+  trustedSources: TrustedSourceStore;
+  ingestionStore: DurableIngestionStore;
+  x402Service: ResearchX402Service;
+  keyRing: ResearchKeyRing;
+  resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
+}
+
+function jsonResponse(
+  status: number,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      ...extraHeaders,
+    },
+  });
+}
+
+async function parseJsonBody(request: Request): Promise<Record<string, unknown>> {
+  let raw: unknown;
+  try {
+    raw = (await request.json()) as unknown;
+  } catch {
+    throw new TypeError('Request body must be valid JSON');
+  }
+  return readObject(raw, 'body');
+}
+
+function parseOptionalDataSourceParam(url: URL): RecordDataSource | undefined {
+  const param = url.searchParams.get('dataSource');
+  if (param === null || param.length === 0) {
+    return undefined;
+  }
+  return readDataSource(param, 'dataSource');
+}
+
+function errorResponse(error: unknown): Response {
+  if (error instanceof SourceAuthorizationError) {
+    return jsonResponse(403, { code: error.code, message: error.message });
+  }
+  if (error instanceof TypeError) {
+    return jsonResponse(400, { code: 'INVALID_REQUEST', message: error.message });
+  }
+  const message = error instanceof Error ? error.message : 'Internal server error';
+  return jsonResponse(500, { code: 'INTERNAL_ERROR', message });
+}
+
+export function createResearchHttpHandler(
+  deps: ResearchHttpDependencies,
+): (request: Request) => Promise<Response> {
+  return async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const pathname = url.pathname.replace(/\/+$/, '') || '/';
+    const method = request.method.toUpperCase();
+
+    try {
+      // --- Public read-only Trusted Sources & Health routes ---
+      if (method === 'GET' && pathname === '/sources') {
+        const dataSource = parseOptionalDataSourceParam(url);
+        const sources = await deps.trustedSources.listSources(dataSource);
+        return jsonResponse(200, { sources });
+      }
+
+      if (method === 'GET' && pathname === '/sources/links') {
+        const dataSource = parseOptionalDataSourceParam(url);
+        const links = await deps.trustedSources.listAttributionLinks(dataSource);
+        return jsonResponse(200, { links });
+      }
+
+      if (method === 'GET' && pathname === '/sources/health') {
+        const sources = await deps.ingestionStore.listSourceHealth();
+        return jsonResponse(200, { sources });
+      }
+
+      // --- Owner-authenticated Trusted Sources mutations ---
+      if (method === 'POST' && pathname === '/sources/x') {
+        const auth = await deps.resolveAuthContext(request);
+        const body = await parseJsonBody(request);
+        const created = await deps.trustedSources.addXProfileSource(
+          {
+            dataSource: readDataSource(body.dataSource ?? 'live', 'body.dataSource'),
+            xUserId: readNonEmptyString(body.xUserId, 'body.xUserId'),
+            handle: readNonEmptyString(body.handle, 'body.handle'),
+            ...(typeof body.displayName === 'string' ? { displayName: body.displayName } : {}),
+            ...(typeof body.now === 'string' ? { now: body.now } : {}),
+          },
+          auth,
+        );
+        return jsonResponse(201, { source: created });
+      }
+
+      if (method === 'POST' && pathname === '/sources/wallet') {
+        const auth = await deps.resolveAuthContext(request);
+        const body = await parseJsonBody(request);
+        const created = await deps.trustedSources.addWalletSource(
+          {
+            dataSource: readDataSource(body.dataSource ?? 'live', 'body.dataSource'),
+            network: readNonEmptyString(body.network, 'body.network'),
+            address: readNonEmptyString(body.address, 'body.address'),
+            ...(typeof body.label === 'string' ? { label: body.label } : {}),
+            ...(typeof body.now === 'string' ? { now: body.now } : {}),
+          },
+          auth,
+        );
+        return jsonResponse(201, { source: created });
+      }
+
+      if (method === 'POST' && pathname === '/sources/feed') {
+        const auth = await deps.resolveAuthContext(request);
+        const body = await parseJsonBody(request);
+        const provider = body.provider;
+        if (provider !== 'coindesk_rss' && provider !== 'official_feed') {
+          throw new TypeError('body.provider must be "coindesk_rss" or "official_feed"');
+        }
+        const created = await deps.trustedSources.addOfficialFeedSource(
+          {
+            dataSource: readDataSource(body.dataSource ?? 'live', 'body.dataSource'),
+            provider,
+            feedUrl: readNonEmptyString(body.feedUrl, 'body.feedUrl'),
+            ...(typeof body.label === 'string' ? { label: body.label } : {}),
+            ...(typeof body.now === 'string' ? { now: body.now } : {}),
+          },
+          auth,
+        );
+        return jsonResponse(201, { source: created });
+      }
+
+      if (method === 'POST' && pathname === '/sources/links') {
+        const auth = await deps.resolveAuthContext(request);
+        const body = await parseJsonBody(request);
+        const link = await deps.trustedSources.linkWalletToXProfile(
+          {
+            dataSource: readDataSource(body.dataSource ?? 'live', 'body.dataSource'),
+            xSourceId: readNonEmptyString(body.xSourceId, 'body.xSourceId'),
+            walletSourceId: readNonEmptyString(body.walletSourceId, 'body.walletSourceId'),
+            provenance: body.provenance as LinkAttributionInput['provenance'],
+            verificationStatus: body.verificationStatus as LinkAttributionInput['verificationStatus'],
+          },
+          auth,
+        );
+        return jsonResponse(201, { link });
+      }
+
+      // --- Public Research Offer & Verification Key Ring routes ---
+      if (method === 'GET' && pathname === '/research/offers') {
+        return jsonResponse(200, { offers: deps.x402Service.listOffers() });
+      }
+
+      if (method === 'GET' && pathname.startsWith('/research/offers/')) {
+        const offerId = decodeURIComponent(pathname.slice('/research/offers/'.length));
+        const offer = deps.x402Service.getOffer(offerId);
+        if (offer === undefined) {
+          return jsonResponse(404, {
+            code: 'OFFER_NOT_FOUND',
+            message: `Research signal offer "${offerId}" was not found`,
+          });
+        }
+        return jsonResponse(200, { offer });
+      }
+
+      if (method === 'GET' && pathname === '/research/keys') {
+        return jsonResponse(200, {
+          issuerId: deps.keyRing.issuerId,
+          activeKeyId: deps.keyRing.getActiveVerificationKey().keyId,
+          keys: deps.keyRing.listVerificationKeys(),
+        });
+      }
+
+      if (method === 'GET' && pathname.startsWith('/research/keys/')) {
+        const keyId = decodeURIComponent(pathname.slice('/research/keys/'.length));
+        const key = deps.keyRing.resolveVerificationKey(deps.keyRing.issuerId, keyId);
+        if (key === undefined) {
+          return jsonResponse(404, {
+            code: 'KEY_NOT_FOUND',
+            message: `Verification key "${keyId}" was not found`,
+          });
+        }
+        return jsonResponse(200, { key });
+      }
+
+      // --- x402 Paid Research Signal Purchase route ---
+      if (method === 'POST' && pathname === '/research/signals') {
+        const body = await parseJsonBody(request);
+        const idempotencyKeyHeader = request.headers.get('idempotency-key');
+        const idempotencyKey =
+          idempotencyKeyHeader !== null && idempotencyKeyHeader.trim().length > 0
+            ? idempotencyKeyHeader.trim()
+            : typeof body.idempotencyKey === 'string'
+              ? body.idempotencyKey
+              : '';
+
+        const paymentProofRaw = body.paymentProof;
+        const purchaseRequest: ResearchSignalPurchaseRequest = {
+          offerId: typeof body.offerId === 'string' ? body.offerId : '',
+          buyer: typeof body.buyer === 'string' ? body.buyer : '',
+          idempotencyKey,
+          payloadHash: typeof body.payloadHash === 'string' ? body.payloadHash : '',
+          publicationPermission: body.publicationPermission === true,
+          ...(paymentProofRaw === undefined
+            ? {}
+            : { paymentProof: parseX402PaymentProof(paymentProofRaw) }),
+        };
+
+        const result = await deps.x402Service.handlePurchaseRequest(purchaseRequest);
+        if (result.status === 402) {
+          return jsonResponse(402, result, {
+            'x-payment-protocol': 'x402',
+            'x-payment-network': result.offer.network,
+            'x-payment-asset': result.offer.paymentAsset,
+            'x-payment-amount': result.offer.priceBaseUnits,
+            'x-payment-recipient': result.offer.recipient,
+          });
+        }
+        if (result.status === 200) {
+          return jsonResponse(200, result.body);
+        }
+        return jsonResponse(result.status, { code: result.code, message: result.message });
+      }
+
+      return jsonResponse(404, {
+        code: 'NOT_FOUND',
+        message: `No route matched ${method} ${pathname}`,
+      });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  };
+}
