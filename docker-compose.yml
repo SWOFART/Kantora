@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kantora}
+      POSTGRES_USER: ${POSTGRES_USER:-kantora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kantora_staging_pass}
+    volumes:
+      - kantora_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kantora} -d ${POSTGRES_DB:-kantora}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://kantora:kantora_staging_pass@postgres:5432/kantora}
+    command: ["node", "apps/server/src/db/migrate.mts"]
+    restart: "no"
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${KANTORA_PORT:-4100}:4100"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 4100
+      PUBLIC_STAGING_URL: ${PUBLIC_STAGING_URL:-https://kantora.ikodo.dev}
+      DATABASE_URL: ${DATABASE_URL:-postgres://kantora:kantora_staging_pass@postgres:5432/kantora}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-60000}
+      OPERATOR_PAUSED: ${OPERATOR_PAUSED:-false}
+      HEDERA_MANIFEST_PATH: ${HEDERA_MANIFEST_PATH:-deployments/hedera-testnet.manifest.json}
+
+volumes:
+  kantora_pgdata:

@@ -1,0 +1,22 @@
+{
+  "name": "@kantora/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.mts",
+    "migrate": "node src/db/migrate.mts",
+    "test": "node --test test/*.test.mjs",
+    "hedera:verify": "node src/hedera/verify-deployment.mts",
+    "hedera:provision": "node src/hedera/provision-accounts.mts"
+  },
+  "dependencies": {
+    "@hiero-ledger/sdk": "^2.68.0",
+    "@kantora/contracts": "workspace:*",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0"
+  }
+}

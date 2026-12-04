@@ -3,7 +3,12 @@
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "lint": "eslint --config config/eslint.config.mjs . --max-warnings=0"
+    "lint": "eslint --config config/eslint.config.mjs . --max-warnings=0",
+    "test": "pnpm -r test",
+    "migrate": "pnpm --filter @kantora/server migrate",
+    "start:server": "pnpm --filter @kantora/server start",
+    "hedera:verify": "pnpm --filter @kantora/server hedera:verify",
+    "hedera:provision": "pnpm --filter @kantora/server hedera:provision"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
