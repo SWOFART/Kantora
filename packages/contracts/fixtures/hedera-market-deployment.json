@@ -1,0 +1,15 @@
+{
+  "chainId": 296,
+  "accounts": {
+    "trader": {
+      "accountId": "0.0.900001",
+      "evmAddress": "0x1111111111111111111111111111111111111111",
+      "associatedTokenIds": ["0.0.900010", "0.0.900011"]
+    }
+  },
+  "saucerSwap": {
+    "poolVersion": "v2",
+    "routerAddress": "0x2222222222222222222222222222222222222222",
+    "quoterAddress": "0x3333333333333333333333333333333333333333"
+  }
+}
