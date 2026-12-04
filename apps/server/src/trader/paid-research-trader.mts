@@ -121,7 +121,7 @@ export type PaidTradeRecord = { decision: DecisionIdentity; baseline: Baseline }
     }
 );
 
-interface PaidDecisionStore extends DecisionCandidateStore {
+export interface PaidDecisionStore extends DecisionCandidateStore {
   read(decisionId: string): Promise<PaidTradeRecord | undefined>;
   // Persist atomically and return the current record on a compare-and-set conflict.
   save(

@@ -15,6 +15,8 @@ import {
   fixtureValidSignedSignal,
 } from '../../../packages/contracts/fixtures/signed-signals.mts';
 import { InMemoryDurableIngestionStore } from '../src/ingestion/event-store.mts';
+import { createHederaMirrorClient } from '../src/ingestion/live-fetchers.mts';
+import { createHederaMirrorX402Verifier } from '../src/research/hedera-x402-verifier.mts';
 import { generateEd25519KeyPair, ResearchKeyRing } from '../src/research/signer.mts';
 import { ResearchX402Service } from '../src/research/x402-service.mts';
 import { runPaidResearchTrade } from '../src/trader/paid-research-trader.mts';
@@ -239,7 +241,25 @@ test('uses the #8 x402 service and keeps payment and simulated swap receipts sep
   const keyRing = new ResearchKeyRing(await generateEd25519KeyPair({
     issuerId: fixtureSignalOffer.issuerId, keyId: 'fixture-integration-key', validFrom: '2026-12-01T00:00:00Z',
   }));
-  let charges = 0;
+  const consensusTimestamp = `${String(initialClock / 1000)}.000000001`;
+  const paymentTransactionId = `${fixturePaymentReceipt.buyer}@${consensusTimestamp}`;
+  let mirrorReads = 0;
+  const mirrorClient = createHederaMirrorClient({
+    async fetchImpl() {
+      mirrorReads += 1;
+      return globalThis.Response.json({
+        transactions: [{
+          transaction_id: paymentTransactionId,
+          consensus_timestamp: consensusTimestamp,
+          result: 'SUCCESS',
+          token_transfers: [
+            { token_id: fixtureSignalOffer.paymentAsset, account: fixturePaymentReceipt.buyer, amount: -50_000 },
+            { token_id: fixtureSignalOffer.paymentAsset, account: fixtureSignalOffer.recipient, amount: 50_000 },
+          ],
+        }],
+      });
+    },
+  });
   const service = new ResearchX402Service({
     keyRing,
     now: () => adapters.now().toISOString(),
@@ -254,12 +274,7 @@ test('uses the #8 x402 service and keeps payment and simulated swap receipts sep
         };
       },
     },
-    paymentVerifier: {
-      async verifyAndSettle(_proof, _offer, idempotencyKey) {
-        charges += 1;
-        return { ...fixturePaymentReceipt, idempotencyKey, settledAt: adapters.now().toISOString() };
-      },
-    },
+    paymentVerifier: createHederaMirrorX402Verifier({ mirrorClient }),
   });
   const offer = service.publishOffer({ ...fixtureSignalOffer, event });
   adapters.research.resolveTrustedKey = keyRing.resolveVerificationKey;
@@ -269,7 +284,7 @@ test('uses the #8 x402 service and keeps payment and simulated swap receipts sep
     const result = await service.handlePurchaseRequest({
       ...order,
       paymentProof: {
-        txId: fixturePaymentReceipt.txId,
+        txId: paymentTransactionId,
         payer: order.buyer,
         recipient: offer.recipient,
         network: offer.network,
@@ -289,12 +304,12 @@ test('uses the #8 x402 service and keeps payment and simulated swap receipts sep
   assert.equal(result.intent.minimumOutBaseUnits, '49500000');
   assert.equal(result.evaluation.quotes.reference.amountInBaseUnits, '1000000000000000000');
   assert.equal(result.baseline.quotes.saucerSwap.amountInBaseUnits, '2000000');
-  assert.equal(result.researchReceipt.receiptId, fixturePaymentReceipt.receiptId);
+  assert.equal(result.researchReceipt.receiptId, `hedera-x402:${paymentTransactionId}`);
   assert.equal(result.result.swapReceipt.transactionId, 'fixture-transaction-1');
   assert.equal(result.result.swapReceipt.actualOutBaseUnits, '50000000');
   assert.equal(result.result.swapReceipt.fee.amountBaseUnits, '7');
   assert.deepEqual(await runPaidResearchTrade(trade, adapters), result);
-  assert.equal(charges, 1);
+  assert.equal(mirrorReads, 1);
   assert.equal(calls.submitted, 1);
 });
 
