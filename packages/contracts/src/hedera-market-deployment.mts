@@ -1,13 +1,17 @@
+import { normalizeChainAddress, readEvmAddress, readHederaEntityId, readObject } from './canonical-json.mts';
+
 export const HEDERA_TESTNET_CHAIN_ID = 296;
+
+interface HederaDeploymentAccount {
+  accountId: string;
+  evmAddress: string;
+  associatedTokenIds: string[];
+}
 
 export interface HederaMarketDeployment {
   chainId: typeof HEDERA_TESTNET_CHAIN_ID;
   accounts: {
-    trader: {
-      accountId: string;
-      evmAddress: string;
-      associatedTokenIds: string[];
-    };
+    trader: HederaDeploymentAccount;
   };
   saucerSwap: {
     poolVersion: string;
@@ -16,25 +20,27 @@ export interface HederaMarketDeployment {
   };
 }
 
-function readObject(value: unknown, path: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError(`${path} must be an object`);
-  }
-  return value as Record<string, unknown>;
+export interface HederaSettlementDeployment extends HederaMarketDeployment {
+  accounts: HederaMarketDeployment['accounts'] & {
+    treasury: HederaDeploymentAccount;
+    research: HederaDeploymentAccount;
+  };
 }
 
-function readHederaId(value: unknown, path: string): string {
-  if (typeof value !== 'string' || !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:[1-9]\d*)$/.test(value)) {
-    throw new TypeError(`${path} must be a numeric Hedera entity ID`);
+function readDeploymentAccount(value: unknown, path: string): HederaDeploymentAccount {
+  const account = readObject(value, path);
+  const tokenIds = account.associatedTokenIds;
+  if (!Array.isArray(tokenIds)) {
+    throw new TypeError(`${path}.associatedTokenIds must be an array`);
   }
-  return value;
-}
 
-function readEvmAddress(value: unknown, path: string): string {
-  if (typeof value !== 'string' || !/^0x[\da-fA-F]{40}$/.test(value) || /^0x0{40}$/.test(value)) {
-    throw new TypeError(`${path} must be a nonzero EVM address`);
-  }
-  return value;
+  return {
+    accountId: readHederaEntityId(account.accountId, `${path}.accountId`),
+    evmAddress: readEvmAddress(account.evmAddress, `${path}.evmAddress`),
+    associatedTokenIds: Array.from(tokenIds, (tokenId: unknown, index) =>
+      readHederaEntityId(tokenId, `${path}.associatedTokenIds[${String(index)}]`),
+    ),
+  };
 }
 
 export function parseHederaMarketDeployment(input: unknown): HederaMarketDeployment {
@@ -44,11 +50,7 @@ export function parseHederaMarketDeployment(input: unknown): HederaMarketDeploym
   }
 
   const accounts = readObject(manifest.accounts, 'accounts');
-  const trader = readObject(accounts.trader, 'accounts.trader');
-  const tokenIds = trader.associatedTokenIds;
-  if (!Array.isArray(tokenIds)) {
-    throw new TypeError('accounts.trader.associatedTokenIds must be an array');
-  }
+  const trader = readDeploymentAccount(accounts.trader, 'accounts.trader');
 
   const saucerSwap = readObject(manifest.saucerSwap, 'saucerSwap');
   const { poolVersion, quoterAddress } = saucerSwap;
@@ -58,15 +60,7 @@ export function parseHederaMarketDeployment(input: unknown): HederaMarketDeploym
 
   return {
     chainId: HEDERA_TESTNET_CHAIN_ID,
-    accounts: {
-      trader: {
-        accountId: readHederaId(trader.accountId, 'accounts.trader.accountId'),
-        evmAddress: readEvmAddress(trader.evmAddress, 'accounts.trader.evmAddress'),
-        associatedTokenIds: Array.from(tokenIds, (tokenId: unknown, index) =>
-          readHederaId(tokenId, `accounts.trader.associatedTokenIds[${String(index)}]`),
-        ),
-      },
-    },
+    accounts: { trader },
     saucerSwap: {
       poolVersion,
       routerAddress: readEvmAddress(saucerSwap.routerAddress, 'saucerSwap.routerAddress'),
@@ -75,4 +69,20 @@ export function parseHederaMarketDeployment(input: unknown): HederaMarketDeploym
         : { quoterAddress: readEvmAddress(quoterAddress, 'saucerSwap.quoterAddress') }),
     },
   };
+}
+
+export function parseHederaSettlementDeployment(input: unknown): HederaSettlementDeployment {
+  const market = parseHederaMarketDeployment(input);
+  const manifest = readObject(input, 'deployment');
+  const accounts = readObject(manifest.accounts, 'accounts');
+  const treasury = readDeploymentAccount(accounts.treasury, 'accounts.treasury');
+  const research = readDeploymentAccount(accounts.research, 'accounts.research');
+  const roles = [market.accounts.trader, treasury, research];
+
+  if (new Set(roles.map(({ accountId }) => accountId)).size !== roles.length
+    || new Set(roles.map(({ evmAddress }) => normalizeChainAddress(evmAddress))).size !== roles.length) {
+    throw new TypeError('Treasury, Trader and Research must use distinct accounts');
+  }
+
+  return { ...market, accounts: { ...market.accounts, treasury, research } };
 }

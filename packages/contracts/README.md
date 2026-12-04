@@ -22,6 +22,12 @@ Run the contract tests with Node.js 24.
 node --test packages/contracts/test/hedera-market-deployment.test.mjs
 ```
 
+## Settlement deployment inputs
+
+Issue [#15](https://github.com/SWOFART/Kantora/issues/15) uses the public deployment details from [#2](https://github.com/SWOFART/Kantora/issues/2) to identify accounts and the router for Hedera testnet settlement. `parseHederaSettlementDeployment` extends the market projection with `accounts.treasury` and `accounts.research`. Each role has a numeric `accountId`, an `evmAddress` and `associatedTokenIds`. The parser requires distinct account IDs and EVM addresses for the three roles.
+
+`fixtures/hedera-settlement-deployment.mts` shows the provisional format with synthetic accounts. Live wiring supplies the published manifest, current balances and receipts from Hedera, and a separately configured prefunded reserve for top-ups. Signers come from deployment secrets.
+
 ## Event and decision reads
 
 `fixtures/event-decision-reads.mts` supplies response examples for `GET /events`, `GET /decisions` and `GET /decisions/{id}`. Each record identifies its data source. A decision links to the stable event ID. The decision union uses the existing market skip shape for skipped records. Future amounts in integer base units use strings in JSON. [Issue #7](https://github.com/SWOFART/Kantora/issues/7)
