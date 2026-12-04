@@ -11,6 +11,11 @@ export interface ServerConfig {
   publicStagingUrl: string;
   databaseUrl: string;
   workerPollIntervalMs: number;
+  sourceStaleThresholdMs: number;
+  ingestionFetchTimeoutMs: number;
+  enableCoinDeskRss: boolean;
+  coinDeskRssUrl: string;
+  hederaWatchAccountId: string | null;
   operatorPaused: boolean;
   manifestPath: string;
   hederaManifest: HederaDeploymentManifest;
@@ -60,6 +65,18 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
   const port = readIntEnv('PORT', 4100, 1, 65535);
   const publicStagingUrl = process.env.PUBLIC_STAGING_URL?.trim() || 'https://kantora.ikodo.dev';
   const workerPollIntervalMs = readIntEnv('WORKER_POLL_INTERVAL_MS', 60_000, 1_000, 3_600_000);
+  const defaultStaleMs = Math.max(workerPollIntervalMs * 3, 180_000);
+  const sourceStaleThresholdMs = readIntEnv(
+    'SOURCE_STALE_THRESHOLD_MS',
+    defaultStaleMs,
+    1_000,
+    86_400_000,
+  );
+  const ingestionFetchTimeoutMs = readIntEnv('INGESTION_FETCH_TIMEOUT_MS', 15_000, 1_000, 120_000);
+  const enableCoinDeskRss = readBoolEnv('ENABLE_COINDESK_RSS', true);
+  const coinDeskRssUrl =
+    process.env.COINDESK_RSS_URL?.trim() || 'https://www.coindesk.com/arc/outboundfeeds/rss/';
+  const hederaWatchAccountId = process.env.HEDERA_WATCH_ACCOUNT_ID?.trim() || null;
   const operatorPaused = readBoolEnv('OPERATOR_PAUSED', false);
   const manifestRel =
     process.env.HEDERA_MANIFEST_PATH?.trim() || 'deployments/hedera-testnet.manifest.json';
@@ -72,6 +89,11 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     publicStagingUrl,
     databaseUrl,
     workerPollIntervalMs,
+    sourceStaleThresholdMs,
+    ingestionFetchTimeoutMs,
+    enableCoinDeskRss,
+    coinDeskRssUrl,
+    hederaWatchAccountId,
     operatorPaused,
     manifestPath,
     hederaManifest,

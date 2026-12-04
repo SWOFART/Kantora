@@ -1,4 +1,9 @@
 import { Pool } from 'pg';
+import type {
+  SqlQueryExecutor,
+  SqlQueryResult,
+  TransactionalSqlClient,
+} from '../persistence/postgres-stores.mts';
 
 export function createDbPool(databaseUrl: string): Pool {
   return new Pool({
@@ -7,6 +12,45 @@ export function createDbPool(databaseUrl: string): Pool {
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
   });
+}
+
+export function createPgTransactionalClient(pool: Pool): TransactionalSqlClient {
+  return {
+    async query<Row = Record<string, unknown>>(
+      sql: string,
+      params?: readonly unknown[],
+    ): Promise<SqlQueryResult<Row>> {
+      const result = await pool.query(sql, params ? [...params] : undefined);
+      return { rows: result.rows as Row[] };
+    },
+    async withTransaction<T>(fn: (tx: SqlQueryExecutor) => Promise<T>): Promise<T> {
+      const client = await pool.connect();
+      const txExecutor: SqlQueryExecutor = {
+        async query<Row = Record<string, unknown>>(
+          sql: string,
+          params?: readonly unknown[],
+        ): Promise<SqlQueryResult<Row>> {
+          const result = await client.query(sql, params ? [...params] : undefined);
+          return { rows: result.rows as Row[] };
+        },
+      };
+      try {
+        await client.query('BEGIN');
+        const value = await fn(txExecutor);
+        await client.query('COMMIT');
+        return value;
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // Preserve original error if rollback also fails on a broken connection.
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+  };
 }
 
 export async function checkDatabaseHealth(pool: Pool): Promise<{

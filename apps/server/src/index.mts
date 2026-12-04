@@ -1,8 +1,19 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadServerConfig } from './config.mts';
-import { createDbPool } from './db/pool.mts';
+import { createDbPool, createPgTransactionalClient } from './db/pool.mts';
 import { createKantoraHttpServer } from './http.mts';
+import {
+  bootstrapConfiguredLiveSources,
+  createDurableIngestionRunner,
+} from './ingestion/worker-runner.mts';
+import { createResearchModule } from './modules/research.mts';
+import { createTraderModule } from './modules/trader.mts';
+import { createTreasuryModule } from './modules/treasury.mts';
+import {
+  PostgresDurableIngestionStore,
+  PostgresTrustedSourceStore,
+} from './persistence/postgres-stores.mts';
 import { createKantoraWorker } from './worker.mts';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -11,11 +22,45 @@ const REPO_ROOT = resolve(CURRENT_DIR, '..', '..', '..');
 async function start(): Promise<void> {
   const config = loadServerConfig(REPO_ROOT);
   const pool = createDbPool(config.databaseUrl);
+  const dbClient = createPgTransactionalClient(pool);
+  const trustedSources = new PostgresTrustedSourceStore(dbClient);
+  const ingestionStore = new PostgresDurableIngestionStore(dbClient);
+
+  try {
+    const seeded = await bootstrapConfiguredLiveSources({
+      trustedSources,
+      enableCoinDeskRss: config.enableCoinDeskRss,
+      coinDeskRssUrl: config.coinDeskRssUrl,
+      hederaWatchAccountId: config.hederaWatchAccountId,
+    });
+    console.log(
+      JSON.stringify({
+        event: 'ingestion_sources_bootstrapped',
+        sourceIds: seeded.map((source) => source.id),
+      }),
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'source_bootstrap_failed';
+    console.error(JSON.stringify({ event: 'ingestion_source_bootstrap_error', error: message }));
+  }
+
+  const ingestionRunner = createDurableIngestionRunner({
+    trustedSources,
+    ingestionStore,
+    mirrorBaseUrl: config.hederaManifest.mirrorNodeUrl,
+    fetchTimeoutMs: config.ingestionFetchTimeoutMs,
+  });
+
   const worker = createKantoraWorker({
     pool,
     manifest: config.hederaManifest,
     pollIntervalMs: config.workerPollIntervalMs,
     operatorPaused: config.operatorPaused,
+    modules: [
+      createResearchModule({ ingestionRunner }),
+      createTraderModule(),
+      createTreasuryModule(),
+    ],
   });
 
   const server = createKantoraHttpServer({
@@ -23,6 +68,9 @@ async function start(): Promise<void> {
     worker,
     manifest: config.hederaManifest,
     stagingUrl: config.publicStagingUrl,
+    trustedSources,
+    ingestionStore,
+    sourceStaleThresholdMs: config.sourceStaleThresholdMs,
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {
@@ -41,6 +89,8 @@ async function start(): Promise<void> {
       host: config.host,
       port: config.port,
       stagingUrl: config.publicStagingUrl,
+      pollIntervalMs: config.workerPollIntervalMs,
+      sourceStaleThresholdMs: config.sourceStaleThresholdMs,
       hederaNetwork: config.hederaManifest.network,
       chainId: config.hederaManifest.chainId,
       accountsProvisioned: config.hederaManifest.accountsProvisioned,

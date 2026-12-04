@@ -45,6 +45,11 @@ services:
       PUBLIC_STAGING_URL: ${PUBLIC_STAGING_URL:-https://kantora.ikodo.dev}
       DATABASE_URL: ${DATABASE_URL:-postgres://kantora:kantora_staging_pass@postgres:5432/kantora}
       WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-60000}
+      SOURCE_STALE_THRESHOLD_MS: ${SOURCE_STALE_THRESHOLD_MS:-180000}
+      INGESTION_FETCH_TIMEOUT_MS: ${INGESTION_FETCH_TIMEOUT_MS:-15000}
+      ENABLE_COINDESK_RSS: ${ENABLE_COINDESK_RSS:-true}
+      COINDESK_RSS_URL: ${COINDESK_RSS_URL:-https://www.coindesk.com/arc/outboundfeeds/rss/}
+      HEDERA_WATCH_ACCOUNT_ID: ${HEDERA_WATCH_ACCOUNT_ID:-}
       OPERATOR_PAUSED: ${OPERATOR_PAUSED:-false}
       HEDERA_MANIFEST_PATH: ${HEDERA_MANIFEST_PATH:-deployments/hedera-testnet.manifest.json}
 

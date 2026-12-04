@@ -1,0 +1,388 @@
+import type { TrustedSource } from '../../../../packages/contracts/src/trusted-sources.mts';
+import type { DurableIngestionStore, SourceHealthState } from './event-store.mts';
+import {
+  createHederaMirrorClient,
+  pollCoinDeskRssSource,
+  pollHederaWalletSource,
+  pollXProfileSource,
+  runIsolatedIngestionCycle,
+  type HederaMirrorClient,
+  type SourcePollOutcome,
+} from './live-fetchers.mts';
+import type { TrustedSourceStore } from './trusted-sources.mts';
+import type { SupportedPoolConfig } from './wallet-activity.mts';
+import type { XTimelineFetchResult } from './x-client.mts';
+
+export type SourceFreshnessState = 'fresh' | 'stale' | 'never_succeeded';
+
+export interface EvaluatedSourceHealth {
+  sourceId: string;
+  kind: TrustedSource['kind'] | 'unknown';
+  label: string | null;
+  status: 'healthy' | 'stale' | 'degraded';
+  freshness: SourceFreshnessState;
+  cursor: string | null;
+  lastSuccessAt: string | null;
+  ageMs: number | null;
+  lastErrorAt: string | null;
+  lastErrorMessage: string | null;
+}
+
+export interface IngestionHealthSummary {
+  staleThresholdMs: number;
+  summary: {
+    total: number;
+    healthy: number;
+    stale: number;
+    degraded: number;
+  };
+  sources: EvaluatedSourceHealth[];
+}
+
+export interface IngestionCycleReport {
+  timestamp: string;
+  durationMs: number;
+  totalSources: number;
+  healthyCount: number;
+  degradedCount: number;
+  totalInserted: number;
+  totalDuplicates: number;
+  outcomes: readonly SourcePollOutcome[];
+}
+
+export interface DurableIngestionRunnerOptions {
+  trustedSources: TrustedSourceStore;
+  ingestionStore: DurableIngestionStore;
+  mirrorClient?: HederaMirrorClient;
+  mirrorBaseUrl?: string;
+  supportedPools?: readonly SupportedPoolConfig[];
+  fetchImpl?: typeof fetch;
+  fetchTimeoutMs?: number;
+  fetchXTimeline?: (input: {
+    userId: string;
+    sinceId?: string | null;
+  }) => Promise<XTimelineFetchResult>;
+  logger?: (entry: Record<string, unknown>) => void;
+}
+
+const SYSTEM_OWNER_AUTH = {
+  role: 'owner' as const,
+  actorId: 'system:worker-bootstrap',
+};
+
+export function redactOperationalError(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined || raw.length === 0) {
+    return null;
+  }
+  return raw
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted-url]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+    .replace(/(?:api[_-]?key|token|secret|password)\s*[=:]\s*\S+/gi, '[redacted-secret]');
+}
+
+function withFetchTimeout(baseFetch: typeof fetch, timeoutMs: number): typeof fetch {
+  return (input, init) => {
+    const signal =
+      init?.signal !== undefined
+        ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs);
+    return baseFetch(input, { ...init, signal });
+  };
+}
+
+export async function bootstrapConfiguredLiveSources(options: {
+  trustedSources: TrustedSourceStore;
+  enableCoinDeskRss: boolean;
+  coinDeskRssUrl: string;
+  hederaWatchAccountId: string | null;
+  now?: string;
+}): Promise<readonly TrustedSource[]> {
+  const registered: TrustedSource[] = [];
+  const now = options.now ?? new Date().toISOString();
+
+  if (options.enableCoinDeskRss) {
+    const rss = await options.trustedSources.addOfficialFeedSource(
+      {
+        dataSource: 'live',
+        provider: 'coindesk_rss',
+        feedUrl: options.coinDeskRssUrl,
+        label: 'CoinDesk Official RSS',
+        now,
+      },
+      SYSTEM_OWNER_AUTH,
+    );
+    registered.push(rss);
+  }
+
+  if (options.hederaWatchAccountId !== null) {
+    const wallet = await options.trustedSources.addWalletSource(
+      {
+        dataSource: 'live',
+        network: 'hedera-testnet',
+        address: options.hederaWatchAccountId,
+        label: `Watched Hedera Account ${options.hederaWatchAccountId}`,
+        now,
+      },
+      SYSTEM_OWNER_AUTH,
+    );
+    registered.push(wallet);
+  }
+
+  return registered;
+}
+
+export function createDurableIngestionRunner(options: DurableIngestionRunnerOptions): {
+  runCycle(now?: Date): Promise<IngestionCycleReport>;
+} {
+  const timeoutMs = options.fetchTimeoutMs ?? 15_000;
+  const timedFetch = withFetchTimeout(options.fetchImpl ?? fetch, timeoutMs);
+  const mirrorClient =
+    options.mirrorClient ??
+    createHederaMirrorClient({
+      ...(options.mirrorBaseUrl === undefined ? {} : { baseUrl: options.mirrorBaseUrl }),
+      fetchImpl: timedFetch,
+    });
+  const supportedPools = options.supportedPools ?? [];
+  const log =
+    options.logger ??
+    ((entry: Record<string, unknown>) => {
+      console.log(JSON.stringify(entry));
+    });
+
+  return {
+    async runCycle(now = new Date()): Promise<IngestionCycleReport> {
+      const startedMs = Date.now();
+      const observedAt = now.toISOString();
+      const sources = await options.trustedSources.listSources('live');
+
+      log({
+        event: 'ingestion_cycle_started',
+        timestamp: observedAt,
+        sourceCount: sources.length,
+      });
+
+      const pollers: Array<() => Promise<SourcePollOutcome>> = [];
+
+      for (const source of sources) {
+        if (source.kind === 'official_feed' && source.provider === 'coindesk_rss') {
+          pollers.push(async () => {
+            const sourceStart = Date.now();
+            const outcome = await pollCoinDeskRssSource({
+              source,
+              store: options.ingestionStore,
+              observedAt,
+              fetchImpl: timedFetch,
+            });
+            log({
+              event: 'ingestion_source_polled',
+              timestamp: new Date().toISOString(),
+              sourceId: source.id,
+              kind: source.kind,
+              ok: outcome.ok,
+              insertedCount: outcome.persisted?.inserted.length ?? 0,
+              duplicateCount: outcome.persisted?.duplicates.length ?? 0,
+              cursor: outcome.persisted?.cursor ?? null,
+              durationMs: Date.now() - sourceStart,
+              ...(outcome.errorMessage === undefined
+                ? {}
+                : { error: redactOperationalError(outcome.errorMessage) }),
+            });
+            return outcome;
+          });
+          continue;
+        }
+
+        if (source.kind === 'wallet' && source.network.startsWith('hedera')) {
+          pollers.push(async () => {
+            const sourceStart = Date.now();
+            const outcome = await pollHederaWalletSource({
+              source,
+              store: options.ingestionStore,
+              mirrorClient,
+              supportedPools,
+              observedAt,
+            });
+            log({
+              event: 'ingestion_source_polled',
+              timestamp: new Date().toISOString(),
+              sourceId: source.id,
+              kind: source.kind,
+              ok: outcome.ok,
+              insertedCount: outcome.persisted?.inserted.length ?? 0,
+              duplicateCount: outcome.persisted?.duplicates.length ?? 0,
+              cursor: outcome.persisted?.cursor ?? null,
+              durationMs: Date.now() - sourceStart,
+              ...(outcome.errorMessage === undefined
+                ? {}
+                : { error: redactOperationalError(outcome.errorMessage) }),
+            });
+            return outcome;
+          });
+          continue;
+        }
+
+        if (source.kind === 'x_profile' && options.fetchXTimeline !== undefined) {
+          const fetchTimeline = options.fetchXTimeline;
+          pollers.push(async () => {
+            const sourceStart = Date.now();
+            const outcome = await pollXProfileSource({
+              source,
+              store: options.ingestionStore,
+              fetchTimeline,
+              observedAt,
+            });
+            log({
+              event: 'ingestion_source_polled',
+              timestamp: new Date().toISOString(),
+              sourceId: source.id,
+              kind: source.kind,
+              ok: outcome.ok,
+              insertedCount: outcome.persisted?.inserted.length ?? 0,
+              duplicateCount: outcome.persisted?.duplicates.length ?? 0,
+              directTokenPostCount: outcome.directTokenPosts?.length ?? 0,
+              cursor: outcome.persisted?.cursor ?? null,
+              durationMs: Date.now() - sourceStart,
+              ...(outcome.errorMessage === undefined
+                ? {}
+                : { error: redactOperationalError(outcome.errorMessage) }),
+            });
+            return outcome;
+          });
+        }
+      }
+
+      const outcomes = await runIsolatedIngestionCycle(pollers);
+      let healthyCount = 0;
+      let degradedCount = 0;
+      let totalInserted = 0;
+      let totalDuplicates = 0;
+
+      for (const outcome of outcomes) {
+        if (outcome.ok) {
+          healthyCount += 1;
+          totalInserted += outcome.persisted?.inserted.length ?? 0;
+          totalDuplicates += outcome.persisted?.duplicates.length ?? 0;
+        } else {
+          degradedCount += 1;
+        }
+      }
+
+      const report: IngestionCycleReport = {
+        timestamp: observedAt,
+        durationMs: Date.now() - startedMs,
+        totalSources: outcomes.length,
+        healthyCount,
+        degradedCount,
+        totalInserted,
+        totalDuplicates,
+        outcomes,
+      };
+
+      log({
+        event: 'ingestion_cycle_completed',
+        timestamp: new Date().toISOString(),
+        durationMs: report.durationMs,
+        totalSources: report.totalSources,
+        healthyCount: report.healthyCount,
+        degradedCount: report.degradedCount,
+        totalInserted: report.totalInserted,
+        totalDuplicates: report.totalDuplicates,
+      });
+
+      return report;
+    },
+  };
+}
+
+export function evaluateSourceFreshness(options: {
+  registeredSources: readonly TrustedSource[];
+  cursorStates: readonly SourceHealthState[];
+  staleThresholdMs: number;
+  nowMs: number;
+  startedAtMs: number;
+}): IngestionHealthSummary {
+  const registeredById = new Map<string, TrustedSource>(
+    options.registeredSources.map((source) => [source.id, source]),
+  );
+  const cursorById = new Map<string, SourceHealthState>(
+    options.cursorStates.map((state) => [state.sourceId, state]),
+  );
+
+  const allSourceIds = new Set<string>([...registeredById.keys(), ...cursorById.keys()]);
+  const sources: EvaluatedSourceHealth[] = [];
+
+  for (const sourceId of Array.from(allSourceIds).sort()) {
+    const reg = registeredById.get(sourceId);
+    const cur = cursorById.get(sourceId);
+    const lastSuccessAt = cur?.lastSuccessAt ?? null;
+    const ageMs =
+      lastSuccessAt === null ? null : Math.max(0, options.nowMs - Date.parse(lastSuccessAt));
+
+    let freshness: SourceFreshnessState;
+    if (lastSuccessAt === null) {
+      freshness = 'never_succeeded';
+    } else if (ageMs !== null && ageMs > options.staleThresholdMs) {
+      freshness = 'stale';
+    } else {
+      freshness = 'fresh';
+    }
+
+    let status: 'healthy' | 'stale' | 'degraded';
+    if (cur?.status === 'degraded') {
+      status = 'degraded';
+    } else if (
+      freshness === 'stale' ||
+      (freshness === 'never_succeeded' && options.nowMs - options.startedAtMs > options.staleThresholdMs)
+    ) {
+      status = 'stale';
+    } else {
+      status = 'healthy';
+    }
+
+    let label: string | null = null;
+    if (reg !== undefined) {
+      if (reg.kind === 'x_profile') {
+        label = reg.displayName ?? `@${reg.handle}`;
+      } else {
+        label = reg.label ?? null;
+      }
+    }
+
+    sources.push({
+      sourceId,
+      kind: reg?.kind ?? 'unknown',
+      label,
+      status,
+      freshness,
+      cursor: cur?.cursor ?? null,
+      lastSuccessAt,
+      ageMs,
+      lastErrorAt: cur?.lastErrorAt ?? null,
+      lastErrorMessage: redactOperationalError(cur?.lastErrorMessage),
+    });
+  }
+
+  let healthy = 0;
+  let stale = 0;
+  let degraded = 0;
+  for (const s of sources) {
+    if (s.status === 'healthy') {
+      healthy += 1;
+    } else if (s.status === 'stale') {
+      stale += 1;
+    } else {
+      degraded += 1;
+    }
+  }
+
+  return {
+    staleThresholdMs: options.staleThresholdMs,
+    summary: {
+      total: sources.length,
+      healthy,
+      stale,
+      degraded,
+    },
+    sources,
+  };
+}
