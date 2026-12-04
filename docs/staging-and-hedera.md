@@ -12,6 +12,18 @@
   curl -fsS https://kantora.ikodo.dev/manifest
   ```
 
+### Events, decisions, and trusted sources
+
+The public API serves live records through `GET /events`, `GET /events/{id}`,
+`GET /decisions`, and `GET /decisions/{id}`. Encode IDs as path segments.
+Decision reads expose status and the skip reason or action. Paid research and
+settlement payloads stay in the internal record.
+
+Set `KANTORA_OWNER_API_TOKEN` through staging secrets to enable source changes.
+Send it as a bearer token for `POST /sources/x`, `POST /sources/wallet`,
+`POST /sources/feed`, and `POST /sources/links`. Public requests can read
+`/sources` and `/sources/links`.
+
 ## Reproducible local / staging commands
 
 ```sh

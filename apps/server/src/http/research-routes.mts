@@ -21,8 +21,8 @@ import type { ResearchX402Service } from '../research/x402-service.mts';
 export interface ResearchHttpDependencies {
   trustedSources: TrustedSourceStore;
   ingestionStore: DurableIngestionStore;
-  x402Service: ResearchX402Service;
-  keyRing: ResearchKeyRing;
+  x402Service?: ResearchX402Service;
+  keyRing?: ResearchKeyRing;
   resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
 }
 
@@ -65,8 +65,7 @@ function errorResponse(error: unknown): Response {
   if (error instanceof TypeError) {
     return jsonResponse(400, { code: 'INVALID_REQUEST', message: error.message });
   }
-  const message = error instanceof Error ? error.message : 'Internal server error';
-  return jsonResponse(500, { code: 'INTERNAL_ERROR', message });
+  return jsonResponse(500, { code: 'INTERNAL_ERROR', message: 'Internal server error' });
 }
 
 export function createResearchHttpHandler(
@@ -151,7 +150,16 @@ export function createResearchHttpHandler(
 
       if (method === 'POST' && pathname === '/sources/links') {
         const auth = await deps.resolveAuthContext(request);
+        if (auth.role !== 'owner') {
+          throw new SourceAuthorizationError();
+        }
         const body = await parseJsonBody(request);
+        if (body.verificationStatus === 'cryptographically_verified') {
+          return jsonResponse(400, {
+            code: 'WALLET_PROOF_NOT_VERIFIED',
+            message: 'A wallet verification result must come from a trusted verifier',
+          });
+        }
         const link = await deps.trustedSources.linkWalletToXProfile(
           {
             dataSource: readDataSource(body.dataSource ?? 'live', 'body.dataSource'),
@@ -166,11 +174,11 @@ export function createResearchHttpHandler(
       }
 
       // --- Public Research Offer & Verification Key Ring routes ---
-      if (method === 'GET' && pathname === '/research/offers') {
+      if (method === 'GET' && pathname === '/research/offers' && deps.x402Service !== undefined) {
         return jsonResponse(200, { offers: deps.x402Service.listOffers() });
       }
 
-      if (method === 'GET' && pathname.startsWith('/research/offers/')) {
+      if (method === 'GET' && pathname.startsWith('/research/offers/') && deps.x402Service !== undefined) {
         const offerId = decodeURIComponent(pathname.slice('/research/offers/'.length));
         const offer = deps.x402Service.getOffer(offerId);
         if (offer === undefined) {
@@ -182,7 +190,7 @@ export function createResearchHttpHandler(
         return jsonResponse(200, { offer });
       }
 
-      if (method === 'GET' && pathname === '/research/keys') {
+      if (method === 'GET' && pathname === '/research/keys' && deps.keyRing !== undefined) {
         return jsonResponse(200, {
           issuerId: deps.keyRing.issuerId,
           activeKeyId: deps.keyRing.getActiveVerificationKey().keyId,
@@ -190,7 +198,7 @@ export function createResearchHttpHandler(
         });
       }
 
-      if (method === 'GET' && pathname.startsWith('/research/keys/')) {
+      if (method === 'GET' && pathname.startsWith('/research/keys/') && deps.keyRing !== undefined) {
         const keyId = decodeURIComponent(pathname.slice('/research/keys/'.length));
         const key = deps.keyRing.resolveVerificationKey(deps.keyRing.issuerId, keyId);
         if (key === undefined) {
@@ -203,7 +211,7 @@ export function createResearchHttpHandler(
       }
 
       // --- x402 Paid Research Signal Purchase route ---
-      if (method === 'POST' && pathname === '/research/signals') {
+      if (method === 'POST' && pathname === '/research/signals' && deps.x402Service !== undefined) {
         const body = await parseJsonBody(request);
         const idempotencyKeyHeader = request.headers.get('idempotency-key');
         const idempotencyKey =

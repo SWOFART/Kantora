@@ -17,6 +17,7 @@ export interface ServerConfig {
   coinDeskRssUrl: string;
   hederaWatchAccountId: string | null;
   operatorPaused: boolean;
+  ownerApiToken?: string;
   manifestPath: string;
   hederaManifest: HederaDeploymentManifest;
 }
@@ -78,6 +79,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     process.env.COINDESK_RSS_URL?.trim() || 'https://www.coindesk.com/arc/outboundfeeds/rss/';
   const hederaWatchAccountId = process.env.HEDERA_WATCH_ACCOUNT_ID?.trim() || null;
   const operatorPaused = readBoolEnv('OPERATOR_PAUSED', false);
+  const ownerApiToken = process.env.KANTORA_OWNER_API_TOKEN?.trim() || undefined;
   const manifestRel =
     process.env.HEDERA_MANIFEST_PATH?.trim() || 'deployments/hedera-testnet.manifest.json';
   const manifestPath = resolve(repoRoot, manifestRel);
@@ -95,6 +97,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     coinDeskRssUrl,
     hederaWatchAccountId,
     operatorPaused,
+    ownerApiToken,
     manifestPath,
     hederaManifest,
   };
