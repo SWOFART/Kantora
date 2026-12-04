@@ -1,0 +1,54 @@
+# Kantora implementation plan
+
+Ship a continuously running Hedera testnet trader that buys signed research, evaluates a trade against a Uniswap v4 reference quote, and executes or skips a SaucerSwap order within the owner's budget. The first release is usable through HTTPS and curl. Danya connects the TypeScript frontend after the server demo.
+
+## Start here
+
+| Owner | First pull request | Handoff |
+|---|---|---|
+| A · Hosting and networks | Create the pnpm workspace, Node.js server entry point, Docker build, PostgreSQL connection and staging deployment. Expose read-only health. | Send the staging URL, network IDs and public account addresses. Keep signing keys in deployment secrets. |
+| B · Data and Research | Define event and signed-signal fixtures in packages/contracts. Include a verified announcement, a confirmed wallet swap and an unsupported claim. Build ingestion against those fixtures while network access is being configured. | Give C one stable event ID, a verification key, a valid signal and a tampered copy. |
+| C · Trading and API | Define the decision response and the quote comparison for one candidate pair. Read a Uniswap v4 quote, obtain a SaucerSwap quote and attempt a bounded testnet swap with A's funded account. | Publish the pool identifiers, token decimals, input amount, block or timestamp, actual output and HashScan receipt. |
+
+[Runtime and integration contracts](kantora-architecture.md) · [Acceptance tests and release](kantora-release.md) · [Frontend handoff for Danya](kantora-frontend.md)
+
+## Milestones
+
+Each owner can open a pull request against agreed fixtures before the upstream integration is live. Include a reproducible command or receipt with each handoff. The live API identifies fixtures explicitly and uses live records for the public demo.
+
+### M1 · Prove the market and agree on contracts
+
+- **A:** Fund separate testnet accounts for Treasury, Trader and Research. Verify token association, available HBAR for fees and the exact router deployment. Supply the public deployment manifest and a migration command.
+- **B:** Add runtime validation and fixtures for the event and signal records. Resolve an X handle to a stable account ID and read one public post using authorized API access. Record API permissions and quotas.
+- **C:** Validate one economically comparable pair on both venues. Record which wrapped assets, networks and decimals are being compared. Publish a successful Hedera receipt and a response fixture for a skipped decision.
+- **Exit:** A second developer can reproduce both quotes for the same input size and inspect the Hedera receipt. If the pool lacks liquidity, select another pair before building strategy logic around it.
+
+### M2 · Deliver a live event to Research
+
+- **A:** Deploy the worker with persistent cursors, structured logs and a last-success timestamp per source. Exercise a database backup and restore on staging.
+- **B:** Connect CoinDesk RSS, authorized X account timelines and confirmed wallet activity. Accept X profiles and standalone wallets in Trusted Sources. Preserve history when a profile is linked later. Implement the proof rules in the architecture document.
+- **C:** Expose the event feed, source management and individual decision reads. Consume the same event twice in a test and verify that it creates one decision candidate.
+- **Exit:** Anyone can open the original announcement or the transaction behind a wallet event. An ordinary token transfer stays classified as a transfer. After restart the worker resumes from its last durable cursor.
+
+### M3 · Buy research and act on it
+
+- **B:** Publish the signal offer and x402 price. Run Rhizo testnet inference on relevant events, validate its structured output, sign the result and serve paid requests. Verify freshness, buyer-bound replay and one charge per purchase.
+- **C:** Persist a baseline before purchase. Apply the signed evidence, compare quotes and size the order against Treasury's available budget. Refresh the executable quote, enforce minimum output and deadline, then record the actual receipt. Publish a concrete reason for every skip.
+- **B + C:** B supplies an original X post with its stable author ID and token address. C implements the owner-enabled direct-purchase branch, optional source controls (active window, cooldown, purchase count and monetary cap), unlimited mode, pre-sign checks and audit record. Test the same post with permission on and off.
+- **A:** Configure spending limits, the operator pause and the HCS topic. Restart the worker during a staged payment and during swap submission.
+- **Exit:** Show one autonomous testnet swap and one justified skip. Each decision links its baseline, final action and evidence. A valid purchase returns its receipt. A tampered signal cannot authorize a trade.
+
+### M4 · Run unattended and resolve the agents by name
+
+- **A:** Deploy ENSv2 subnames on Sepolia and assign narrowly scoped record-update permissions. Publish HTTPS endpoints, payment preferences and verified account bindings. Publish and resolve the chosen HCS-14 identity for the Hedera bonus.
+- **B:** Verify signed evidence after a key change and identify stale or unreachable data. Run the same labeled posts through Rhizo and record extraction errors, latency and cost. Escalate a paid mainnet inference trial only if testnet quality is insufficient and a separate spend cap is approved.
+- **C:** Reconcile unknown settlements and swaps against Hedera. Implement scheduled Treasury top-ups against a prefunded reserve, record outstanding commitments and test expiry or missing signatures. Replenishment uses existing Hedera funds.
+- **Exit:** A fresh client resolves the service by name. After a restart, receipts, budgets and source cursors agree with durable state. The API reports when it last completed a cycle.
+
+### M5 · Hand off a repeatable demo
+
+A checks the public URL from outside the team and captures the demo. B supplies public evidence and verifies customer attribution. C runs the release checks, documents the exact integration lines and completes Uniswap developer feedback. Give Danya the final versioned examples and two stable decision URLs. [Release checklist](kantora-release.md)
+
+## Release boundary
+
+Use testnet for automated trading. Research sells signed signals with x402. Revisit staking after this release, once the team has defined an objectively verifiable claim, dispute window and payout rule. The first live pair, X API access and Rhizo model quality are validation tasks in the milestones above.
