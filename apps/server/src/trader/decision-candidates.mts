@@ -4,6 +4,8 @@ import type {
   EventRead,
 } from '../../../../packages/contracts/src/event-decision-reads.mts';
 
+export const DECISION_ID_PREFIX = 'decision:';
+
 export interface DecisionCandidateEvent extends Pick<EventRead, 'id' | 'dataSource'> {
   eligibleForDecision: boolean;
 }
@@ -22,7 +24,7 @@ export async function ensureDecisionCandidate(
   }
 
   return store.insertOrGetCandidate({
-    id: `decision:${event.dataSource}:${event.id}`,
+    id: `${DECISION_ID_PREFIX}${event.dataSource}:${event.id}`,
     eventId: event.id,
     dataSource: event.dataSource,
     status: 'CANDIDATE',

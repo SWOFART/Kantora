@@ -20,6 +20,11 @@ export type EventValidationOutcome =
   | 'ordinary_transfer'
   | 'unsupported_claim';
 
+export const tradingEligibleOutcomes: readonly EventValidationOutcome[] = [
+  'verified_announcement',
+  'confirmed_wallet_swap',
+];
+
 export interface EventAssetRef {
   symbol: string;
   network?: string;
@@ -447,10 +452,7 @@ export function parseKantoraEvent(input: unknown): KantoraEvent {
 }
 
 export function isEligibleForTradingReview(event: KantoraEvent): boolean {
-  return (
-    event.validationOutcome === 'verified_announcement' ||
-    event.validationOutcome === 'confirmed_wallet_swap'
-  );
+  return tradingEligibleOutcomes.includes(event.validationOutcome);
 }
 
 export function toEventReadProjection(event: KantoraEvent): EventReadProjection {

@@ -1,7 +1,10 @@
 import type {
   CandidateDecisionRead,
   DecisionIdentity,
+  DecisionRead,
 } from '../../../../packages/contracts/src/event-decision-reads.mts';
+import { tradingEligibleOutcomes } from '../../../../packages/contracts/src/events.mts';
+import { DECISION_ID_PREFIX } from '../trader/decision-candidates.mts';
 import type { PaidDecisionStore, PaidTradeRecord } from '../trader/paid-research-trader.mts';
 import type { SqlQueryExecutor } from './postgres-stores.mts';
 
@@ -15,11 +18,72 @@ interface RecordRow {
   payload: PaidTradeRecord;
 }
 
-export class PostgresTraderDecisionStore implements PaidDecisionStore {
+interface PublishedDecisionRow extends DecisionRow {
+  phase: PaidTradeRecord['phase'] | null;
+  payload: PaidTradeRecord | null;
+}
+
+export interface PublishedDecisionReader {
+  listPublished(): Promise<readonly DecisionRead[]>;
+  getPublished(decisionId: string): Promise<DecisionRead | undefined>;
+}
+
+function publicDecision(row: PublishedDecisionRow): DecisionRead {
+  const identity = { id: row.id, dataSource: row.data_source, eventId: row.event_id };
+  if (row.payload?.phase === 'COMPLETE') {
+    const { baseline, result } = row.payload;
+    return result.action === 'SKIP'
+      ? { ...identity, ruleVersion: baseline.ruleVersion, status: 'SKIPPED', action: 'SKIP', reason: { code: result.reason } }
+      : { ...identity, ruleVersion: baseline.ruleVersion, status: 'CONFIRMED', action: result.action };
+  }
+  return { ...identity, status: row.phase === null || row.phase === 'BASELINE' ? 'CANDIDATE' : 'PENDING' };
+}
+
+const publishedDecisionsQuery = `
+  SELECT d.id, d.data_source, d.event_id, d.phase, d.payload
+  FROM trader_decisions d
+  JOIN ingested_events e ON e.id = d.event_id AND e.data_source = d.data_source
+  WHERE d.data_source = 'live'`;
+
+export class PostgresTraderDecisionStore implements PaidDecisionStore, PublishedDecisionReader {
   readonly #db: SqlQueryExecutor;
 
   constructor(db: SqlQueryExecutor) {
     this.#db = db;
+  }
+
+  async materializeLiveCandidates(): Promise<number> {
+    const { rows } = await this.#db.query<{ count: string }>(
+      `WITH inserted AS (
+         INSERT INTO trader_decisions (id, data_source, event_id)
+         SELECT $1::text || e.data_source || ':' || e.id, e.data_source, e.id
+         FROM ingested_events e
+         WHERE e.data_source = 'live' AND e.validation_outcome = ANY($2::text[])
+           AND NOT EXISTS (
+             SELECT 1 FROM trader_decisions d WHERE d.data_source = e.data_source AND d.event_id = e.id
+           )
+         ON CONFLICT (data_source, event_id) DO NOTHING
+         RETURNING id
+       ) SELECT COUNT(*)::text AS count FROM inserted`,
+      [DECISION_ID_PREFIX, tradingEligibleOutcomes],
+    );
+    return Number(rows.at(0)?.count ?? '0');
+  }
+
+  async listPublished(): Promise<readonly DecisionRead[]> {
+    const { rows } = await this.#db.query<PublishedDecisionRow>(
+      `${publishedDecisionsQuery} ORDER BY e.observed_at DESC, d.id`,
+    );
+    return rows.map(publicDecision);
+  }
+
+  async getPublished(decisionId: string): Promise<DecisionRead | undefined> {
+    const { rows } = await this.#db.query<PublishedDecisionRow>(
+      `${publishedDecisionsQuery} AND d.id = $1`,
+      [decisionId],
+    );
+    const row = rows.at(0);
+    return row === undefined ? undefined : publicDecision(row);
   }
 
   async insertOrGetCandidate(candidate: CandidateDecisionRead): Promise<DecisionIdentity> {

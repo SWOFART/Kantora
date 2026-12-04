@@ -51,6 +51,7 @@ services:
       COINDESK_RSS_URL: ${COINDESK_RSS_URL:-https://www.coindesk.com/arc/outboundfeeds/rss/}
       HEDERA_WATCH_ACCOUNT_ID: ${HEDERA_WATCH_ACCOUNT_ID:-}
       OPERATOR_PAUSED: ${OPERATOR_PAUSED:-false}
+      KANTORA_OWNER_API_TOKEN: ${KANTORA_OWNER_API_TOKEN:-}
       HEDERA_MANIFEST_PATH: ${HEDERA_MANIFEST_PATH:-deployments/hedera-testnet.manifest.json}
 
 volumes:

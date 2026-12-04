@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Pool } from 'pg';
 import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-manifest';
+import { toEventReadProjection } from '../../../packages/contracts/src/events.mts';
 import { checkDatabaseHealth } from './db/pool.mts';
 import type { DurableIngestionStore } from './ingestion/event-store.mts';
 import type { TrustedSourceStore } from './ingestion/trusted-sources.mts';
@@ -8,6 +9,7 @@ import {
   evaluateSourceFreshness,
   type IngestionHealthSummary,
 } from './ingestion/worker-runner.mts';
+import type { PublishedDecisionReader } from './persistence/postgres-trader-store.mts';
 import type { KantoraWorker, WorkerSnapshot } from './worker.mts';
 
 export interface HealthPayload {
@@ -44,6 +46,8 @@ export interface HttpServerOptions {
   stagingUrl: string;
   trustedSources?: TrustedSourceStore;
   ingestionStore?: DurableIngestionStore;
+  decisions?: PublishedDecisionReader;
+  sourceRoutes?: (request: Request) => Promise<Response>;
   sourceStaleThresholdMs?: number;
   nowMs?: () => number;
   version?: string;
@@ -58,6 +62,52 @@ function writeJson(res: ServerResponse, statusCode: number, body: unknown): void
     'x-content-type-options': 'nosniff',
   });
   res.end(payload);
+}
+
+function writeRead(res: ServerResponse, method: string, status: number, body: unknown): void {
+  if (method === 'HEAD') {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+    res.end();
+    return;
+  }
+  writeJson(res, status, body);
+}
+
+const sourcePaths = new Set(['/sources', '/sources/links', '/sources/x', '/sources/wallet', '/sources/feed']);
+const maxSourceBodyBytes = 32_768;
+
+async function sourceRequest(req: IncomingMessage, url: string, method: string): Promise<Request | undefined> {
+  const headers = new Headers();
+  for (const name of ['authorization', 'content-type']) {
+    const value = req.headers[name];
+    if (typeof value === 'string') {
+      headers.set(name, value);
+    }
+  }
+  const target = new URL(url, 'http://localhost');
+  if (method !== 'POST') {
+    return new Request(target, { headers });
+  }
+
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
+    bytes += chunk.length;
+    if (bytes > maxSourceBodyBytes) {
+      req.resume();
+      return undefined;
+    }
+    chunks.push(chunk);
+  }
+  return new Request(target, { method, headers, body: Buffer.concat(chunks).toString('utf8') });
+}
+
+function decodeId(value: string): string | undefined {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
 }
 
 export async function buildHealthPayload(options: HttpServerOptions): Promise<HealthPayload> {
@@ -118,7 +168,23 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? 'GET';
     const rawUrl = req.url ?? '/';
-    const pathname = rawUrl.split('?')[0] ?? '/';
+    const pathname = (rawUrl.split('?')[0] ?? '/').replace(/\/+$/, '') || '/';
+
+    if (options.sourceRoutes !== undefined && sourcePaths.has(pathname)
+      && (method === 'GET' || method === 'HEAD' || method === 'POST')) {
+      const request = await sourceRequest(req, rawUrl, method);
+      if (request === undefined) {
+        writeJson(res, 413, { error: 'request_too_large' });
+        return;
+      }
+      const response = await options.sourceRoutes(request);
+      res.writeHead(response.status, {
+        ...Object.fromEntries(response.headers),
+        'cache-control': 'no-store',
+      });
+      res.end(method === 'HEAD' ? undefined : await response.text());
+      return;
+    }
 
     if (method !== 'GET' && method !== 'HEAD') {
       writeJson(res, 405, { error: 'method_not_allowed' });
@@ -161,6 +227,40 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
       }
       writeJson(res, 200, body);
       return;
+    }
+
+    if (pathname === '/events' && options.ingestionStore !== undefined) {
+      const events = await options.ingestionStore.listEvents({ dataSource: 'live' });
+      writeRead(res, method, 200, { events: events.map(toEventReadProjection) });
+      return;
+    }
+
+    if (pathname === '/decisions' && options.decisions !== undefined) {
+      writeRead(res, method, 200, { decisions: await options.decisions.listPublished() });
+      return;
+    }
+
+    const detail = /^\/(events|decisions)\/([^/]+)$/.exec(pathname);
+    if (detail !== null) {
+      const id = decodeId(detail[2]);
+      if (id === undefined) {
+        writeRead(res, method, 400, { error: 'invalid_id' });
+        return;
+      }
+      if (detail[1] === 'events' && options.ingestionStore !== undefined) {
+        const event = await options.ingestionStore.getEventById(id);
+        if (event?.dataSource === 'live') {
+          writeRead(res, method, 200, { event: toEventReadProjection(event) });
+          return;
+        }
+      }
+      if (detail[1] === 'decisions' && options.decisions !== undefined) {
+        const decision = await options.decisions.getPublished(id);
+        if (decision !== undefined) {
+          writeRead(res, method, 200, { decision });
+          return;
+        }
+      }
     }
 
     writeJson(res, 404, { error: 'not_found' });

@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { loadServerConfig } from './config.mts';
 import { createDbPool, createPgTransactionalClient } from './db/pool.mts';
 import { createKantoraHttpServer } from './http.mts';
+import { createOwnerAuthResolver } from './http/owner-auth.mts';
+import { createResearchHttpHandler } from './http/research-routes.mts';
 import {
   bootstrapConfiguredLiveSources,
   createDurableIngestionRunner,
@@ -14,6 +16,7 @@ import {
   PostgresDurableIngestionStore,
   PostgresTrustedSourceStore,
 } from './persistence/postgres-stores.mts';
+import { PostgresTraderDecisionStore } from './persistence/postgres-trader-store.mts';
 import { createKantoraWorker } from './worker.mts';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -25,6 +28,7 @@ async function start(): Promise<void> {
   const dbClient = createPgTransactionalClient(pool);
   const trustedSources = new PostgresTrustedSourceStore(dbClient);
   const ingestionStore = new PostgresDurableIngestionStore(dbClient);
+  const decisions = new PostgresTraderDecisionStore(dbClient);
 
   try {
     const seeded = await bootstrapConfiguredLiveSources({
@@ -58,7 +62,7 @@ async function start(): Promise<void> {
     operatorPaused: config.operatorPaused,
     modules: [
       createResearchModule({ ingestionRunner }),
-      createTraderModule(),
+      createTraderModule(decisions),
       createTreasuryModule(),
     ],
   });
@@ -70,6 +74,13 @@ async function start(): Promise<void> {
     stagingUrl: config.publicStagingUrl,
     trustedSources,
     ingestionStore,
+    decisions,
+    sourceRoutes: createResearchHttpHandler({
+      ingestionStore,
+      trustedSources,
+      liveSourcesOnly: true,
+      resolveAuthContext: createOwnerAuthResolver(config.ownerApiToken),
+    }),
     sourceStaleThresholdMs: config.sourceStaleThresholdMs,
   });
 

@@ -20,8 +20,15 @@ export interface CandidateDecisionRead extends DecisionIdentity {
   status: 'CANDIDATE';
 }
 
+type PublishedTradeDecision = DecisionIdentity & { ruleVersion: string } & (
+  | { status: 'SKIPPED'; action: 'SKIP'; reason: { code: string } }
+  | { status: 'CONFIRMED'; action: 'EXECUTE' | 'RESIZE' }
+);
+
 export type DecisionRead =
   | CandidateDecisionRead
+  | (DecisionIdentity & { status: 'PENDING' })
+  | PublishedTradeDecision
   | (DecisionIdentity & SkippedMarketDecision & { status: 'SKIPPED' });
 
 export interface EventFeedResponse {

@@ -21,8 +21,9 @@ import type { ResearchX402Service } from '../research/x402-service.mts';
 export interface ResearchHttpDependencies {
   trustedSources: TrustedSourceStore;
   ingestionStore: DurableIngestionStore;
-  x402Service: ResearchX402Service;
-  keyRing: ResearchKeyRing;
+  x402Service?: ResearchX402Service;
+  keyRing?: ResearchKeyRing;
+  liveSourcesOnly?: boolean;
   resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
 }
 
@@ -50,12 +51,14 @@ async function parseJsonBody(request: Request): Promise<Record<string, unknown>>
   return readObject(raw, 'body');
 }
 
-function parseOptionalDataSourceParam(url: URL): RecordDataSource | undefined {
-  const param = url.searchParams.get('dataSource');
-  if (param === null || param.length === 0) {
-    return undefined;
+function readSourceScope(input: unknown, liveOnly: boolean): RecordDataSource | undefined {
+  const dataSource = input === null || input === undefined
+    ? undefined
+    : readDataSource(input, 'dataSource');
+  if (liveOnly && dataSource === 'fixture') {
+    throw new TypeError('Fixture sources are unavailable on staging');
   }
-  return readDataSource(param, 'dataSource');
+  return liveOnly ? 'live' : dataSource;
 }
 
 function errorResponse(error: unknown): Response {
@@ -65,13 +68,21 @@ function errorResponse(error: unknown): Response {
   if (error instanceof TypeError) {
     return jsonResponse(400, { code: 'INVALID_REQUEST', message: error.message });
   }
-  const message = error instanceof Error ? error.message : 'Internal server error';
-  return jsonResponse(500, { code: 'INTERNAL_ERROR', message });
+  return jsonResponse(500, { code: 'INTERNAL_ERROR', message: 'Internal server error' });
 }
 
 export function createResearchHttpHandler(
   deps: ResearchHttpDependencies,
 ): (request: Request) => Promise<Response> {
+  async function requireOwner(request: Request): Promise<SourceAuthContext> {
+    const auth = await deps.resolveAuthContext(request);
+    if (auth.role !== 'owner') {
+      throw new SourceAuthorizationError();
+    }
+    return auth;
+  }
+  const sourceScope = (input: unknown) => readSourceScope(input, deps.liveSourcesOnly ?? false);
+
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
@@ -80,13 +91,13 @@ export function createResearchHttpHandler(
     try {
       // --- Public read-only Trusted Sources & Health routes ---
       if (method === 'GET' && pathname === '/sources') {
-        const dataSource = parseOptionalDataSourceParam(url);
+        const dataSource = sourceScope(url.searchParams.get('dataSource') || undefined);
         const sources = await deps.trustedSources.listSources(dataSource);
         return jsonResponse(200, { sources });
       }
 
       if (method === 'GET' && pathname === '/sources/links') {
-        const dataSource = parseOptionalDataSourceParam(url);
+        const dataSource = sourceScope(url.searchParams.get('dataSource') || undefined);
         const links = await deps.trustedSources.listAttributionLinks(dataSource);
         return jsonResponse(200, { links });
       }
@@ -98,11 +109,11 @@ export function createResearchHttpHandler(
 
       // --- Owner-authenticated Trusted Sources mutations ---
       if (method === 'POST' && pathname === '/sources/x') {
-        const auth = await deps.resolveAuthContext(request);
+        const auth = await requireOwner(request);
         const body = await parseJsonBody(request);
         const created = await deps.trustedSources.addXProfileSource(
           {
-            dataSource: readDataSource(body.dataSource ?? 'live', 'body.dataSource'),
+            dataSource: sourceScope(body.dataSource) ?? 'live',
             xUserId: readNonEmptyString(body.xUserId, 'body.xUserId'),
             handle: readNonEmptyString(body.handle, 'body.handle'),
             ...(typeof body.displayName === 'string' ? { displayName: body.displayName } : {}),
@@ -114,11 +125,11 @@ export function createResearchHttpHandler(
       }
 
       if (method === 'POST' && pathname === '/sources/wallet') {
-        const auth = await deps.resolveAuthContext(request);
+        const auth = await requireOwner(request);
         const body = await parseJsonBody(request);
         const created = await deps.trustedSources.addWalletSource(
           {
-            dataSource: readDataSource(body.dataSource ?? 'live', 'body.dataSource'),
+            dataSource: sourceScope(body.dataSource) ?? 'live',
             network: readNonEmptyString(body.network, 'body.network'),
             address: readNonEmptyString(body.address, 'body.address'),
             ...(typeof body.label === 'string' ? { label: body.label } : {}),
@@ -130,7 +141,7 @@ export function createResearchHttpHandler(
       }
 
       if (method === 'POST' && pathname === '/sources/feed') {
-        const auth = await deps.resolveAuthContext(request);
+        const auth = await requireOwner(request);
         const body = await parseJsonBody(request);
         const provider = body.provider;
         if (provider !== 'coindesk_rss' && provider !== 'official_feed') {
@@ -138,7 +149,7 @@ export function createResearchHttpHandler(
         }
         const created = await deps.trustedSources.addOfficialFeedSource(
           {
-            dataSource: readDataSource(body.dataSource ?? 'live', 'body.dataSource'),
+            dataSource: sourceScope(body.dataSource) ?? 'live',
             provider,
             feedUrl: readNonEmptyString(body.feedUrl, 'body.feedUrl'),
             ...(typeof body.label === 'string' ? { label: body.label } : {}),
@@ -150,11 +161,17 @@ export function createResearchHttpHandler(
       }
 
       if (method === 'POST' && pathname === '/sources/links') {
-        const auth = await deps.resolveAuthContext(request);
+        const auth = await requireOwner(request);
         const body = await parseJsonBody(request);
+        if (body.verificationStatus === 'cryptographically_verified') {
+          return jsonResponse(400, {
+            code: 'WALLET_PROOF_NOT_VERIFIED',
+            message: 'A wallet verification result must come from a trusted verifier',
+          });
+        }
         const link = await deps.trustedSources.linkWalletToXProfile(
           {
-            dataSource: readDataSource(body.dataSource ?? 'live', 'body.dataSource'),
+            dataSource: sourceScope(body.dataSource) ?? 'live',
             xSourceId: readNonEmptyString(body.xSourceId, 'body.xSourceId'),
             walletSourceId: readNonEmptyString(body.walletSourceId, 'body.walletSourceId'),
             provenance: body.provenance as LinkAttributionInput['provenance'],
@@ -166,11 +183,11 @@ export function createResearchHttpHandler(
       }
 
       // --- Public Research Offer & Verification Key Ring routes ---
-      if (method === 'GET' && pathname === '/research/offers') {
+      if (method === 'GET' && pathname === '/research/offers' && deps.x402Service !== undefined) {
         return jsonResponse(200, { offers: deps.x402Service.listOffers() });
       }
 
-      if (method === 'GET' && pathname.startsWith('/research/offers/')) {
+      if (method === 'GET' && pathname.startsWith('/research/offers/') && deps.x402Service !== undefined) {
         const offerId = decodeURIComponent(pathname.slice('/research/offers/'.length));
         const offer = deps.x402Service.getOffer(offerId);
         if (offer === undefined) {
@@ -182,7 +199,7 @@ export function createResearchHttpHandler(
         return jsonResponse(200, { offer });
       }
 
-      if (method === 'GET' && pathname === '/research/keys') {
+      if (method === 'GET' && pathname === '/research/keys' && deps.keyRing !== undefined) {
         return jsonResponse(200, {
           issuerId: deps.keyRing.issuerId,
           activeKeyId: deps.keyRing.getActiveVerificationKey().keyId,
@@ -190,7 +207,7 @@ export function createResearchHttpHandler(
         });
       }
 
-      if (method === 'GET' && pathname.startsWith('/research/keys/')) {
+      if (method === 'GET' && pathname.startsWith('/research/keys/') && deps.keyRing !== undefined) {
         const keyId = decodeURIComponent(pathname.slice('/research/keys/'.length));
         const key = deps.keyRing.resolveVerificationKey(deps.keyRing.issuerId, keyId);
         if (key === undefined) {
@@ -203,7 +220,7 @@ export function createResearchHttpHandler(
       }
 
       // --- x402 Paid Research Signal Purchase route ---
-      if (method === 'POST' && pathname === '/research/signals') {
+      if (method === 'POST' && pathname === '/research/signals' && deps.x402Service !== undefined) {
         const body = await parseJsonBody(request);
         const idempotencyKeyHeader = request.headers.get('idempotency-key');
         const idempotencyKey =
