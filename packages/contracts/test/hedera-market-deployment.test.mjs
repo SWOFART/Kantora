@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import manifest from '../fixtures/hedera-market-deployment.json' with { type: 'json' };
-import { parseHederaMarketDeployment } from '../src/hedera-market-deployment.mts';
+import { fixtureHederaSettlementDeployment } from '../fixtures/hedera-settlement-deployment.mts';
+import { parseHederaMarketDeployment, parseHederaSettlementDeployment } from '../src/hedera-market-deployment.mts';
 
 test('reads the Trader and SaucerSwap fields from the deployment fixture', () => {
   const input = {
@@ -35,4 +36,46 @@ test('rejects malformed association IDs and a zero router address', () => {
 
   const saucerSwap = { ...manifest.saucerSwap, routerAddress: '0x' + '0'.repeat(40) };
   assert.throws(() => parseHederaMarketDeployment({ ...manifest, saucerSwap }), /routerAddress/);
+});
+
+test('reads public settlement inputs while preserving the market projection', () => {
+  const fixture = fixtureHederaSettlementDeployment;
+  const input = {
+    ...fixture,
+    accounts: {
+      ...fixture.accounts,
+      treasury: { ...fixture.accounts.treasury, extraField: 'ignored' },
+    },
+  };
+
+  assert.deepEqual(parseHederaSettlementDeployment(input), fixture);
+  assert.deepEqual(parseHederaMarketDeployment(input), manifest);
+});
+
+test('requires public account data for all settlement roles on Hedera testnet', () => {
+  const fixture = fixtureHederaSettlementDeployment;
+  assert.throws(() => parseHederaSettlementDeployment(manifest), /accounts\.treasury/);
+  assert.throws(() => parseHederaSettlementDeployment({ ...fixture, chainId: 295 }), /chainId/);
+  assert.throws(
+    () => parseHederaSettlementDeployment({ ...fixture, accounts: { ...fixture.accounts, research: undefined } }),
+    /accounts\.research/,
+  );
+  assert.throws(() => parseHederaSettlementDeployment({
+    ...fixture,
+    accounts: { ...fixture.accounts, treasury: { ...fixture.accounts.treasury, associatedTokenIds: ['HBAR'] } },
+  }), /accounts\.treasury\.associatedTokenIds\[0\]/);
+});
+
+test('rejects reused settlement accounts by numeric ID or case-insensitive EVM address', () => {
+  const fixture = fixtureHederaSettlementDeployment;
+  const { trader, research } = fixture.accounts;
+  for (const treasury of [
+    { ...fixture.accounts.treasury, accountId: trader.accountId },
+    { ...fixture.accounts.treasury, evmAddress: '0x' + research.evmAddress.slice(2).toUpperCase() },
+  ]) {
+    assert.throws(
+      () => parseHederaSettlementDeployment({ ...fixture, accounts: { ...fixture.accounts, treasury } }),
+      /distinct accounts/,
+    );
+  }
 });
