@@ -1,4 +1,6 @@
 import type { ModuleStatus, ModuleTickContext, RuntimeModule } from './types.mts';
+import { createPgTransactionalClient } from '../db/pool.mts';
+import { PostgresTreasuryStore } from '../persistence/postgres-treasury-store.mts';
 
 export function createTreasuryModule(): RuntimeModule {
   return {
@@ -8,13 +10,19 @@ export function createTreasuryModule(): RuntimeModule {
         "SELECT COUNT(*)::text AS count FROM treasury_intents WHERE status IN ('reserved', 'pending')",
       );
       const activeCommitments = Number.parseInt(result.rows[0]?.count ?? '0', 10);
+      const payer = context.manifest.accounts.trader.accountId;
+      const pause = payer === null ? undefined
+        : await new PostgresTreasuryStore(createPgTransactionalClient(context.pool))
+          .readPause({ network: 'hedera-testnet', payer });
+      const operatorPaused = context.operatorPaused || pause === true;
       return {
         name: 'treasury',
-        state: context.operatorPaused ? 'paused' : 'ready',
+        state: operatorPaused ? 'paused' : 'ready',
         lastTickAt: context.now.toISOString(),
         details: {
           activeCommitments,
-          operatorPaused: context.operatorPaused,
+          operatorPaused,
+          traderFundingConfigured: pause !== undefined,
           accountProvisioned: context.manifest.accounts.treasury.accountId !== null,
           accountId: context.manifest.accounts.treasury.accountId,
         },

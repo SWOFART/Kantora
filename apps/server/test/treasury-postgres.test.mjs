@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { env } from 'node:process';
+import test from 'node:test';
+import { URL } from 'node:url';
+import { Pool } from 'pg';
+import { createPgTransactionalClient } from '../src/db/pool.mts';
+import { PostgresTreasuryStore } from '../src/persistence/postgres-treasury-store.mts';
+
+const connectionString = env.KANTORA_TREASURY_TEST_DATABASE_URL;
+
+test('PostgreSQL serializes reservations and retains a pending transaction after reconnect', {
+  skip: !connectionString,
+}, async () => {
+  const schema = 'kantora_treasury_test_' + randomBytes(8).toString('hex');
+  const admin = new Pool({ connectionString });
+  const connect = () => new Pool({ connectionString, options: `-c search_path=${schema}` });
+  let pool;
+  try {
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    pool = connect();
+    for (const migration of ['0001_initial_schema.sql', '0004_treasury_reservations.sql']) {
+      await pool.query(await readFile(new URL(`../src/db/migrations/${migration}`, import.meta.url), 'utf8'));
+    }
+
+    const makeStore = () => new PostgresTreasuryStore(createPgTransactionalClient(pool));
+    let store = makeStore();
+    const scope = { network: 'hedera-testnet', payer: '0.0.900001' };
+    const budget = (confirmedBalance, dailyLimit = confirmedBalance) => ({
+      confirmedBalance, dailyLimit, feeReserve: 0n, perActionLimit: confirmedBalance,
+    });
+    await store.initializeFunding({
+      ...scope,
+      assets: new Map([['USDC', budget(100n, 80n)], ['HBAR', budget(20n)]]),
+      purchaseSlotLimits: new Map(),
+    });
+    const intent = {
+      ...scope, payee: '0.0.900002', operation: 'SWAP', asset: 'USDC', amount: 60n,
+      feeAsset: 'HBAR', expectedFee: 4n, idempotencyKey: 'fixture-first',
+    };
+    const now = new Date('2026-12-05T14:00:00Z');
+    const [first, second] = await Promise.all([
+      store.reserve(intent, now),
+      store.reserve({ ...intent, idempotencyKey: 'fixture-second' }, now),
+    ]);
+    assert.deepEqual([first.status, second.status].sort(), ['CREATED', 'REJECTED']);
+    const winner = (first.status === 'CREATED' ? first : second).reservation.intent;
+    await store.setPaused(scope, true);
+    assert.equal((await store.stage(winner, 'fixture-original-tx', false)).status, 'PAUSED');
+    await store.setPaused(scope, false);
+    assert.equal((await store.stage(winner, 'fixture-original-tx', false)).status, 'STAGED');
+
+    await pool.end();
+    pool = connect();
+    store = makeStore();
+    const [pending] = await store.listPending(scope);
+    assert.equal(pending.transactionId, 'fixture-original-tx');
+    assert.equal((await store.stage(winner, 'fixture-second-tx', false)).status, 'NOT_RESERVED');
+    assert.equal((await store.reconcile(winner, { status: 'UNKNOWN' })).status, 'PENDING');
+
+    const confirmed = {
+      status: 'CONFIRMED', settledAt: now, transactionId: pending.transactionId, actualAmount: 50n, actualFee: 3n,
+    };
+    assert.equal((await store.reconcile(winner, confirmed)).status, 'CONFIRMED');
+    assert.equal((await store.reconcile(winner, confirmed)).status, 'CONFIRMED');
+    const { rows } = await pool.query(
+      'SELECT asset, confirmed_balance::text AS amount FROM treasury_asset_budgets ORDER BY asset',
+    );
+    assert.deepEqual(rows, [{ asset: 'HBAR', amount: '17' }, { asset: 'USDC', amount: '50' }]);
+  } finally {
+    await pool?.end();
+    try {
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    } finally {
+      await admin.end();
+    }
+  }
+});
