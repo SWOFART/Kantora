@@ -11,7 +11,7 @@ import {
 } from './live-fetchers.mts';
 import type { TrustedSourceStore } from './trusted-sources.mts';
 import type { SupportedPoolConfig } from './wallet-activity.mts';
-import type { XTimelineFetchResult } from './x-client.mts';
+import type { XTimelineResult } from './x-client.mts';
 
 export type SourceFreshnessState = 'fresh' | 'stale' | 'never_succeeded';
 
@@ -58,10 +58,10 @@ export interface DurableIngestionRunnerOptions {
   supportedPools?: readonly SupportedPoolConfig[];
   fetchImpl?: typeof fetch;
   fetchTimeoutMs?: number;
-  fetchXTimeline?: (input: {
-    userId: string;
-    sinceId?: string | null;
-  }) => Promise<XTimelineFetchResult>;
+  fetchXTimeline?: (
+    xUserId: string,
+    params?: { sinceId?: string; maxResults?: number },
+  ) => Promise<XTimelineResult>;
   logger?: (entry: Record<string, unknown>) => void;
 }
 
@@ -82,9 +82,10 @@ export function redactOperationalError(raw: string | null | undefined): string |
 
 function withFetchTimeout(baseFetch: typeof fetch, timeoutMs: number): typeof fetch {
   return (input, init) => {
+    const existingSignal = init?.signal;
     const signal =
-      init?.signal !== undefined
-        ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+      existingSignal !== undefined && existingSignal !== null
+        ? AbortSignal.any([existingSignal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs);
     return baseFetch(input, { ...init, signal });
   };
