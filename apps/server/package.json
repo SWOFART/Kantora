@@ -8,7 +8,6 @@
     "migrate": "node src/db/migrate.mts",
     "test": "node --test test/*.test.mjs",
     "hedera:verify": "node src/hedera/verify-deployment.mts",
-    "hedera:market-probe": "node src/hedera/probe-saucerswap.mts",
     "hedera:provision": "node src/hedera/provision-accounts.mts"
   },
   "dependencies": {
