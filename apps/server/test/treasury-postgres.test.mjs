@@ -40,6 +40,9 @@ test('PostgreSQL serializes reservations and retains a pending transaction after
       feeAsset: 'HBAR', expectedFee: 4n, idempotencyKey: 'fixture-first',
     };
     const now = new Date('2026-12-05T14:00:00Z');
+    assert.deepEqual(await store.reserve({
+      ...intent, expectedFee: 0n, feeAsset: 'MISSING', idempotencyKey: 'fixture-missing-budget',
+    }, now), { status: 'REJECTED', reason: 'ASSET_BUDGET_MISSING', asset: 'MISSING' });
     const [first, second] = await Promise.all([
       store.reserve(intent, now),
       store.reserve({ ...intent, idempotencyKey: 'fixture-second' }, now),
@@ -62,6 +65,11 @@ test('PostgreSQL serializes reservations and retains a pending transaction after
     const confirmed = {
       status: 'CONFIRMED', settledAt: now, transactionId: pending.transactionId, actualAmount: 50n, actualFee: 3n,
     };
+    await assert.rejects(
+      () => store.reconcile(winner, { ...confirmed, actualFee: 21n }),
+      /confirmed balance for HBAR/,
+    );
+    assert.equal((await store.listPending(scope)).length, 1);
     assert.equal((await store.reconcile(winner, confirmed)).status, 'CONFIRMED');
     assert.equal((await store.reconcile(winner, confirmed)).status, 'CONFIRMED');
     const { rows } = await pool.query(

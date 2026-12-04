@@ -157,19 +157,23 @@ export class PostgresTreasuryStore {
          )`,
         [...params, intent.operation, intent.idempotencyKey, now.toISOString(), intent.purchaseSlotScope ?? null],
       );
+      const assets = new Map(balances.rows.map((row) => [row.asset, {
+        confirmedBalance: BigInt(row.confirmed_balance),
+        feeReserve: BigInt(row.fee_reserve),
+        perActionLimit: BigInt(row.per_action_limit),
+        dailyLimit: BigInt(row.daily_limit),
+      }]));
       const result = reserveIntent({
         network: intent.network,
         payer: intent.payer,
-        assets: new Map(balances.rows.map((row) => [row.asset, {
-          confirmedBalance: BigInt(row.confirmed_balance),
-          feeReserve: BigInt(row.fee_reserve),
-          perActionLimit: BigInt(row.per_action_limit),
-          dailyLimit: BigInt(row.daily_limit),
-        }])),
+        assets,
         purchaseSlotLimits: new Map(slots.rows.map(({ scope_id, slot_limit }) => [scope_id, slot_limit])),
         reservations: entries.rows.map(readReservation),
       }, intent, now);
       if (result.status !== 'CREATED') return result;
+      if (!assets.has(intent.feeAsset)) {
+        return { status: 'REJECTED', reason: 'ASSET_BUDGET_MISSING', asset: intent.feeAsset };
+      }
 
       const id = await sha256Hex(canonicalizeJson([...params, intent.operation, intent.idempotencyKey]));
       await tx.query(
@@ -240,11 +244,15 @@ export class PostgresTreasuryStore {
       debits.set(feeAsset, (debits.get(feeAsset) ?? 0n) + settled.actualFee);
       for (const [asset, debit] of debits) {
         if (debit === 0n) continue;
-        await tx.query(
-          `UPDATE treasury_asset_budgets SET confirmed_balance = GREATEST(confirmed_balance - $4::numeric, 0)
-           WHERE network = $1 AND payer = $2 AND asset = $3`,
+        const { rows } = await tx.query(
+          `UPDATE treasury_asset_budgets SET confirmed_balance = confirmed_balance - $4::numeric
+           WHERE network = $1 AND payer = $2 AND asset = $3 AND confirmed_balance >= $4::numeric
+           RETURNING asset`,
           [...scopeParams(key), asset, String(debit)],
         );
+        if (rows.length === 0) {
+          throw new Error(`The confirmed balance for ${asset} cannot account for the settlement debit`);
+        }
       }
       await tx.query(
         `UPDATE treasury_intents
