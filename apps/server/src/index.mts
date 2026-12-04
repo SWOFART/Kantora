@@ -78,6 +78,7 @@ async function start(): Promise<void> {
     sourceRoutes: createResearchHttpHandler({
       ingestionStore,
       trustedSources,
+      liveSourcesOnly: true,
       resolveAuthContext: createOwnerAuthResolver(config.ownerApiToken),
     }),
     sourceStaleThresholdMs: config.sourceStaleThresholdMs,

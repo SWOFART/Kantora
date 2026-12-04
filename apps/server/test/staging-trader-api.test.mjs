@@ -18,6 +18,7 @@ import { PostgresTraderDecisionStore } from '../src/persistence/postgres-trader-
 test('staging serves published events and redacted decisions and preserves event URLs when the owner links a source', async (t) => {
   const ingestionStore = new InMemoryDurableIngestionStore();
   const trustedSources = new InMemoryTrustedSourceStore();
+  await trustedSources.addWalletSource(fixtureWalletSource, { role: 'owner' });
   const ownerToken = 'local-test-owner-auth';
   const rows = new Map();
   const decisions = new PostgresTraderDecisionStore({
@@ -29,7 +30,7 @@ test('staging serves published events and redacted decisions and preserves event
   const server = createKantoraHttpServer({
     ingestionStore, decisions,
     sourceRoutes: createResearchHttpHandler({
-      ingestionStore, trustedSources, resolveAuthContext: createOwnerAuthResolver(ownerToken),
+      ingestionStore, trustedSources, liveSourcesOnly: true, resolveAuthContext: createOwnerAuthResolver(ownerToken),
     }),
   });
   server.listen(0, '127.0.0.1');
@@ -48,6 +49,10 @@ test('staging serves published events and redacted decisions and preserves event
 
   assert.equal((await post('/sources/wallet', fixtureWalletSource)).status, 403);
   assert.equal((await post('/sources/wallet', fixtureWalletSource, 'wrong-token')).status, 403);
+  assert.equal((await post('/sources/wallet', fixtureWalletSource, ownerToken)).status, 400);
+  assert.deepEqual((await (await read('/sources')).json()).sources, []);
+  assert.equal((await read('/sources?dataSource=fixture')).status, 400);
+  assert.equal((await read('/sources/links?dataSource=fixture')).status, 400);
   const wallet = await post('/sources/wallet', { ...fixtureWalletSource, dataSource: 'live' }, ownerToken);
   assert.equal(wallet.status, 201);
   const walletSource = (await wallet.json()).source;
