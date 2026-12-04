@@ -1,4 +1,6 @@
-# Market proof inputs
+# Shared contracts
+
+## Market proof inputs
 
 Issue [#4](https://github.com/SWOFART/Kantora/issues/4) consumes a public subset of the deployment manifest from [#2](https://github.com/SWOFART/Kantora/issues/2). Until that manifest is published, `fixtures/hedera-market-deployment.json` shows the provisional input shape for `parseHederaMarketDeployment`. All account, token and contract addresses in that file are synthetic. The pool version illustrates the format.
 
@@ -18,4 +20,16 @@ Run the contract tests with Node.js 24.
 
 ```sh
 node --test packages/contracts/test/hedera-market-deployment.test.mjs
+```
+
+## Event and decision reads
+
+`fixtures/event-decision-reads.mts` supplies response examples for `GET /events`, `GET /decisions` and `GET /decisions/{id}`. Each record identifies its data source. A decision links to the stable event ID. The decision union uses the existing market skip shape for skipped records. Future amounts in integer base units use strings in JSON. [Issue #7](https://github.com/SWOFART/Kantora/issues/7)
+
+The Trader candidate function accepts the stable event ID and eligibility result from the caller. The PostgreSQL adapter must enforce uniqueness on `(dataSource, eventId)` and insert or return the existing decision atomically. Duplicate processing preserves the original decision ID and outcome. The in-memory store in the test exercises the contract.
+
+The server wiring depends on the runtime and database from #1, canonical event mapping from #3, and live ingestion from #6. The confirmed market decision example depends on #4. The eventual public handlers read published records, and trusted-source mutations go behind owner authentication.
+
+```sh
+node --test apps/server/test/decision-candidates.test.mjs
 ```
