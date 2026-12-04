@@ -1,0 +1,9 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+allowBuilds:
+  protobufjs: false
+
+overrides:
+  '@types/node': ^24.0.0

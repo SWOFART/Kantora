@@ -1,0 +1,15 @@
+{
+  "name": "@kantora/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./hedera-market-deployment": "./src/hedera-market-deployment.mts",
+    "./deployment-manifest": "./src/deployment-manifest.mts",
+    "./event-decision-reads": "./src/event-decision-reads.mts",
+    "./market-decision": "./src/market-decision.mts"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
