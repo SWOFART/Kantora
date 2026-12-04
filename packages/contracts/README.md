@@ -2,7 +2,7 @@
 
 ## Market proof inputs
 
-Issue [#4](https://github.com/SWOFART/Kantora/issues/4) consumes a public subset of the deployment manifest from [#2](https://github.com/SWOFART/Kantora/issues/2). Until that manifest is published, `fixtures/hedera-market-deployment.json` shows the provisional input shape for `parseHederaMarketDeployment`. All account, token and contract addresses in that file are synthetic. The pool version illustrates the format.
+Issue [#4](https://github.com/SWOFART/Kantora/issues/4) uses the committed Hedera testnet deployment manifest from [#2](https://github.com/SWOFART/Kantora/issues/2). The market probe reads the router, quoter and token identities from that file without an account. `toHederaMarketDeployment` takes the public Trader account from the same manifest once it has been provisioned. The account and contract addresses in `fixtures/hedera-market-deployment.json` are synthetic.
 
 | Field | Data needed by the market proof |
 | --- | --- |
@@ -12,9 +12,9 @@ Issue [#4](https://github.com/SWOFART/Kantora/issues/4) consumes a public subset
 | `saucerSwap.poolVersion`, `routerAddress` | The deployment's pool version in `vN` format and its router EVM address. |
 | `saucerSwap.quoterAddress` | The quoter EVM address when the deployment uses a separate quoter. |
 
-Map the published manifest into this shape if its keys differ. The parser validates the input structure and returns the fields listed above. Account balances, token associations and deployed contracts require live verification before the test swap. The Trader signer comes from deployment secrets.
+The parser validates the input structure and returns the fields listed above. Account balances, token associations and deployed contracts require live verification before the test swap. The Trader signer comes from deployment secrets.
 
-`fixtures/skipped-market-decision.mts` shows the draft decision response while the manifest is unavailable.
+`fixtures/skipped-market-decision.mts` preserves an example response for a missing deployment manifest.
 
 Run the contract tests with Node.js 24.
 
@@ -26,7 +26,7 @@ node --test packages/contracts/test/hedera-market-deployment.test.mjs
 
 Issue [#15](https://github.com/SWOFART/Kantora/issues/15) uses the public deployment details from [#2](https://github.com/SWOFART/Kantora/issues/2) to identify accounts and the router for Hedera testnet settlement. `parseHederaSettlementDeployment` extends the market projection with `accounts.treasury` and `accounts.research`. Each role has a numeric `accountId`, an `evmAddress` and `associatedTokenIds`. The parser requires distinct account IDs and EVM addresses for the three roles.
 
-`fixtures/hedera-settlement-deployment.mts` shows the provisional format with synthetic accounts. Live wiring supplies the published manifest, current balances and receipts from Hedera, and a separately configured prefunded reserve for top-ups. Signers come from deployment secrets.
+`fixtures/hedera-settlement-deployment.mts` shows the input shape with synthetic accounts. Live wiring calls `toHederaSettlementDeployment`, which requires the manifest to mark provisioning complete. Settlement also needs current balances and receipts from Hedera and a separately configured prefunded reserve for top-ups. Signers come from deployment secrets.
 
 ## Event and decision reads
 

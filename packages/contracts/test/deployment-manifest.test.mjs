@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   parseHederaDeploymentManifest,
   toHederaMarketDeployment,
+  toHederaSettlementDeployment,
 } from '../src/deployment-manifest.mts';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -54,6 +55,12 @@ test('converts a provisioned deployment manifest to HederaMarketDeployment', () 
   assert.equal(market.accounts.trader.accountId, '0.0.910002');
   assert.deepEqual(market.accounts.trader.associatedTokenIds, ['0.0.15058', '0.0.429274']);
   assert.equal(market.saucerSwap.routerAddress, '0x0000000000000000000000000000000000159398');
+  const settlement = toHederaSettlementDeployment(provisioned);
+  assert.equal(settlement.accounts.treasury.accountId, '0.0.910001');
+  assert.equal(settlement.accounts.research.accountId, '0.0.910003');
+  assert.deepEqual(settlement.accounts.trader, market.accounts.trader);
+  assert.equal(settlement.chainId, 296);
+  assert.throws(() => toHederaSettlementDeployment({ ...provisioned, accountsProvisioned: false }), /must be provisioned/);
 });
 
 test('rejects accountsProvisioned=true when any role account is null', () => {

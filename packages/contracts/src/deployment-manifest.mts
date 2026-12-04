@@ -1,7 +1,9 @@
 import {
   HEDERA_TESTNET_CHAIN_ID,
   parseHederaMarketDeployment,
+  parseHederaSettlementDeployment,
   type HederaMarketDeployment,
+  type HederaSettlementDeployment,
 } from './hedera-market-deployment.mts';
 
 export type AgentRoleName = 'treasury' | 'trader' | 'research';
@@ -216,4 +218,11 @@ export function toHederaMarketDeployment(manifest: HederaDeploymentManifest): He
       quoterAddress: manifest.saucerSwap.quoterAddress,
     },
   });
+}
+
+export function toHederaSettlementDeployment(manifest: HederaDeploymentManifest): HederaSettlementDeployment {
+  if (!manifest.accountsProvisioned) {
+    throw new Error('Treasury, Trader and Research accounts must be provisioned before settlement');
+  }
+  return parseHederaSettlementDeployment(manifest);
 }

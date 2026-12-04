@@ -8,6 +8,7 @@
     "migrate": "pnpm --filter @kantora/server migrate",
     "start:server": "pnpm --filter @kantora/server start",
     "hedera:verify": "pnpm --filter @kantora/server hedera:verify",
+    "hedera:market-probe": "pnpm --filter @kantora/server hedera:market-probe",
     "hedera:provision": "pnpm --filter @kantora/server hedera:provision"
   },
   "devDependencies": {
