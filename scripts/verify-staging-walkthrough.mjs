@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 /* global fetch, AbortSignal, process, console */
 import assert from 'node:assert/strict';
+import { TRADER_API_VERSION } from '../packages/contracts/src/event-decision-reads.mts';
 
-const baseUrl = (process.argv[2] ?? 'https://kantora.ikodo.dev').replace(/\/+$/, '');
-const rootDomain = process.argv[3] ?? 'kantora.eth';
+const args = process.argv.slice(2);
+const requireResearchContract = args.includes('--require-research-contract');
+const [base = 'https://kantora.ikodo.dev', rootDomain = 'kantora.eth'] =
+  args.filter((arg) => arg !== '--require-research-contract');
+const baseUrl = base.replace(/\/+$/, '');
 
 async function getJson(path) {
   const url = `${baseUrl}${path}`;
@@ -126,7 +130,20 @@ await runCheck('GET /events & GET /decisions', async () => {
   const [events, decisions] = await Promise.all([getJson('/events'), getJson('/decisions')]);
   assert.equal(events.status, 200);
   assert.equal(decisions.status, 200);
-  assert.equal(decisions.headers.get('x-kantora-trader-version'), 'kantora.trader.v1');
+  assert.equal(events.headers.get('x-kantora-trader-version'), TRADER_API_VERSION);
+  assert.equal(decisions.headers.get('x-kantora-trader-version'), TRADER_API_VERSION);
+  assert.ok(Array.isArray(events.json?.events), 'Expected an event list');
+  assert.ok(Array.isArray(decisions.json?.decisions), 'Expected a decision list');
+  const firstDecision = decisions.json.decisions[0];
+  if (firstDecision !== undefined) {
+    assert.ok(typeof firstDecision.id === 'string' && firstDecision.id.length > 0);
+    const detail = await getJson(`/decisions/${encodeURIComponent(firstDecision.id)}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.headers.get('x-kantora-trader-version'), TRADER_API_VERSION);
+    assert.equal(detail.json?.decision?.id, firstDecision.id);
+    assert.equal(detail.json?.decision?.eventId, firstDecision.eventId);
+    assert.equal(detail.json?.decision?.dataSource, 'live');
+  }
   return {
     eventsCount: events.json?.events?.length ?? 0,
     decisionsCount: decisions.json?.decisions?.length ?? 0,
@@ -136,14 +153,15 @@ await runCheck('GET /events & GET /decisions', async () => {
 await runCheck('GET /research/keys & GET /research/offers', async () => {
   const [keys, offers] = await Promise.all([getJson('/research/keys'), getJson('/research/offers')]);
   assert.equal(keys.status, 200);
-  assert.ok(
-    offers.status === 200 || offers.status === 404 || offers.status === 503,
-    `Unexpected offers status ${String(offers.status)}`,
-  );
+  const expectedStatuses = requireResearchContract ? [200, 503] : [200, 503, 404];
+  assert.ok(expectedStatuses.includes(offers.status), `Unexpected offers status ${String(offers.status)}`);
+  if (offers.status === 200) assert.ok(Array.isArray(offers.json?.offers), 'Expected an offer list');
+  if (offers.status === 503) assert.equal(offers.json?.code, 'RESEARCH_X402_UNAVAILABLE');
   return {
     keysStatus: keys.status,
     keysCount: keys.json?.keys?.length ?? 0,
     offersStatus: offers.status,
+    offersContract: offers.status === 404 ? 'legacy' : 'current',
     x402OffersActive: offers.status === 200,
     offersCount: offers.json?.offers?.length ?? 0,
   };

@@ -9,18 +9,66 @@ The public event and decision responses carry the `X-Kantora-Trader-Version: kan
 | `POST /sources/x/{authorId}/purchase-policy` | Owner bearer token | Versioned authorization and optional active window, cooldown, purchase count and monetary cap |
 | `POST /treasury/top-ups` | Owner bearer token when configured | Schedule a prefunded top-up or cancel an unsigned schedule |
 
-Decision status is `CANDIDATE`, `PENDING`, `CONFIRMED`, `SKIPPED` or `RESEARCH`. A stale quote or expired signal appears as `SKIPPED` with its reason code. A final rejected swap has `SWAP_FAILED`. When market or estimate input is unavailable, the skip reason identifies that input. A pending transaction stays pending until verified. A direct X decision has no paid research receipt. Paid research evidence is public only with permission.
+## Frontend outcomes
+
+| Outcome | Response | Frontend behavior |
+| --- | --- | --- |
+| Success | HTTP 200, `CONFIRMED` with `EXECUTE` or `RESIZE` | Show the actual output from `evidence.swapReceipt.actualOutBaseUnits` and the swap explorer link. Include a separate research receipt when published. |
+| Pending | HTTP 200, `CANDIDATE` or `PENDING` | Show that a candidate is awaiting evaluation or a pending decision is awaiting settlement. Poll the same detail URL. |
+| Skipped | HTTP 200, `SKIPPED` with a `reason.code` | Display the reason and any available evidence. |
+| Expired | HTTP 200, `SKIPPED` with an expiry reason such as `SIGNAL_EXPIRED` | Mark the decision as skipped and display the expiry reason. |
+| Failed | HTTP 200, `SKIPPED` with `SWAP_FAILED` | Display the final execution failure. |
+| Unavailable | HTTP 503 with `RESEARCH_X402_UNAVAILABLE` from `/research/offers` | Show that paid research is unavailable and continue loading events and decisions independently. Older staging deployments return 404 on the offers collection. |
+
+`RESEARCH` indicates that a decision requires further research. A direct X decision has no paid research receipt. Paid research evidence is public only with permission. The [Research API handoff](research-api-handoff.md) links the signed-signal and frontend fixtures for all six outcomes.
+
+## Public HTTPS walkthrough
 
 ```sh
 BASE_URL=https://kantora.ikodo.dev
-curl -fsS "$BASE_URL/events"
+curl -fsS -i "$BASE_URL/events"
 curl -fsS "$BASE_URL/decisions"
-curl -fsS "$BASE_URL/decisions/<encoded-decision-id>"
+curl -fsS -i "$BASE_URL/decisions/decision%3Alive%3Aevt%3Arss%3Alive%3Aeda0c9c2474d9343"
+curl -sS -i "$BASE_URL/research/offers"
+node scripts/verify-staging-walkthrough.mjs "$BASE_URL"
+node scripts/verify-staging-walkthrough.mjs "$BASE_URL" --require-research-contract
+node scripts/verify-signal.mjs --fixture
 node scripts/run-c-acceptance.mjs --fixture
 node scripts/run-c-acceptance.mjs --live "$BASE_URL" '<executed-id>' '<skipped-id>'
 ```
 
-The last command checks the public HTTPS path, Hedera chain and provisioning, applied migrations, stable decision IDs, distinct payment and swap receipts, actual output and HCS reference. The fixture run is separate. Publish the executed and skipped URLs after the live pass. [Issue #16](https://github.com/SWOFART/Kantora/issues/16) · [Issue #18](https://github.com/SWOFART/Kantora/issues/18)
+The example URL returned a live RSS-backed `CANDIDATE` on 2026-12-05. If the deployment changes, take a current ID from `/decisions` and encode it with `encodeURIComponent`. A candidate has the following response shape.
+
+```json
+{
+  "decision": {
+    "id": "decision:live:evt:rss:live:eda0c9c2474d9343",
+    "dataSource": "live",
+    "eventId": "evt:rss:live:eda0c9c2474d9343",
+    "status": "CANDIDATE"
+  }
+}
+```
+
+This skipped-decision fixture shows the final action and reason fields that the frontend can render.
+
+```json
+{
+  "decision": {
+    "id": "fixture-decision-expired",
+    "dataSource": "fixture",
+    "eventId": "fixture-event-expired",
+    "status": "SKIPPED",
+    "action": "SKIP",
+    "ruleVersion": "market-proof-v1",
+    "reason": { "code": "SIGNAL_EXPIRED" }
+  }
+}
+```
+
+The strict walkthrough checks for an offers collection or the explicit 503 response. The live acceptance command takes two distinct decision IDs, checks both details and prints the public decision, primary source and HCS links. For the executed decision it also prints separate HashScan links for the research payment and swap. Publish that output and give Danya this handoff after both live examples pass.
+
+Release evidence is pending. The public manifest reported `accountsProvisioned: false`, and the tested staging deployment exposed a candidate. The fixture commands can be used to integrate the frontend while the live executed and skipped decision URLs are pending. [Public manifest](https://kantora.ikodo.dev/manifest) · [Issue #16](https://github.com/SWOFART/Kantora/issues/16) · [Issue #18](https://github.com/SWOFART/Kantora/issues/18)
 
 ## Deployment
 
