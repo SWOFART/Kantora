@@ -6,6 +6,7 @@ import {
   pollHederaWalletSource,
   pollXProfileSource,
   runIsolatedIngestionCycle,
+  type CoinDeskRssCacheEntry,
   type HederaMirrorClient,
   type SourcePollOutcome,
 } from './live-fetchers.mts';
@@ -144,6 +145,7 @@ export function createDurableIngestionRunner(options: DurableIngestionRunnerOpti
       fetchImpl: timedFetch,
     });
   const supportedPools = options.supportedPools ?? [];
+  const rssCache = new Map<string, CoinDeskRssCacheEntry>();
   const log =
     options.logger ??
     ((entry: Record<string, unknown>) => {
@@ -173,6 +175,7 @@ export function createDurableIngestionRunner(options: DurableIngestionRunnerOpti
               store: options.ingestionStore,
               observedAt,
               fetchImpl: timedFetch,
+              cache: rssCache,
             });
             log({
               event: 'ingestion_source_polled',

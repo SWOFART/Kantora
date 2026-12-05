@@ -198,11 +198,23 @@ export function createResearchHttpHandler(
       }
 
       // --- Public Research Offer & Verification Key Ring routes ---
-      if (method === 'GET' && pathname === '/research/offers' && deps.x402Service !== undefined) {
+      if (method === 'GET' && pathname === '/research/offers') {
+        if (deps.x402Service === undefined) {
+          return jsonResponse(503, {
+            code: 'RESEARCH_X402_UNAVAILABLE',
+            message: 'Research x402 service is not configured on this deployment',
+          });
+        }
         return jsonResponse(200, { offers: deps.x402Service.listOffers() });
       }
 
-      if (method === 'GET' && pathname.startsWith('/research/offers/') && deps.x402Service !== undefined) {
+      if (method === 'GET' && pathname.startsWith('/research/offers/')) {
+        if (deps.x402Service === undefined) {
+          return jsonResponse(503, {
+            code: 'RESEARCH_X402_UNAVAILABLE',
+            message: 'Research x402 service is not configured on this deployment',
+          });
+        }
         let offerId: string;
         try {
           offerId = decodeURIComponent(pathname.slice('/research/offers/'.length));
@@ -219,7 +231,13 @@ export function createResearchHttpHandler(
         return jsonResponse(200, { offer });
       }
 
-      if (method === 'GET' && pathname === '/research/keys' && deps.keyRing !== undefined) {
+      if (method === 'GET' && pathname === '/research/keys') {
+        if (deps.keyRing === undefined) {
+          return jsonResponse(503, {
+            code: 'RESEARCH_KEYS_UNAVAILABLE',
+            message: 'Research signing key ring is not configured on this deployment',
+          });
+        }
         return jsonResponse(200, {
           issuerId: deps.keyRing.issuerId,
           activeKeyId: deps.keyRing.getActiveVerificationKey().keyId,
@@ -227,7 +245,13 @@ export function createResearchHttpHandler(
         });
       }
 
-      if (method === 'GET' && pathname.startsWith('/research/keys/') && deps.keyRing !== undefined) {
+      if (method === 'GET' && pathname.startsWith('/research/keys/')) {
+        if (deps.keyRing === undefined) {
+          return jsonResponse(503, {
+            code: 'RESEARCH_KEYS_UNAVAILABLE',
+            message: 'Research signing key ring is not configured on this deployment',
+          });
+        }
         let keyId: string;
         try {
           keyId = decodeURIComponent(pathname.slice('/research/keys/'.length));
@@ -245,7 +269,13 @@ export function createResearchHttpHandler(
       }
 
       // --- x402 Paid Research Signal Purchase route ---
-      if (method === 'POST' && pathname === '/research/signals' && deps.x402Service !== undefined) {
+      if (method === 'POST' && pathname === '/research/signals') {
+        if (deps.x402Service === undefined) {
+          return jsonResponse(503, {
+            code: 'RESEARCH_X402_UNAVAILABLE',
+            message: 'Research x402 service is not configured on this deployment',
+          });
+        }
         const body = await parseJsonBody(request);
         const authorizeBuyer = async (buyer: string) => {
           if (protectedBuyers.has(buyer) && (await deps.resolveAuthContext(request)).role !== 'owner') {

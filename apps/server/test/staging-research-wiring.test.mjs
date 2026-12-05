@@ -311,3 +311,47 @@ test('parseSupportedPoolsJson validates configured Hedera SaucerSwap pools', () 
 
   assert.throws(() => parseSupportedPoolsJson('{}'), /JSON array/);
 });
+
+test('unconfigured Research x402 and key ring routes return explicit HTTP 503 unavailable responses', async (t) => {
+  const trustedSources = new InMemoryTrustedSourceStore();
+  const ingestionStore = new InMemoryDurableIngestionStore();
+  const server = createKantoraHttpServer({
+    stagingUrl: 'https://kantora.ikodo.dev',
+    ingestionStore,
+    trustedSources,
+    sourceRoutes: createResearchHttpHandler({
+      ingestionStore,
+      trustedSources,
+      liveSourcesOnly: true,
+      resolveAuthContext: createOwnerAuthResolver('owner-secret'),
+    }),
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${String(server.address().port)}`;
+
+  const offersRes = await globalThis.fetch(`${base}/research/offers`);
+  assert.equal(offersRes.status, 503);
+  assert.equal((await offersRes.json()).code, 'RESEARCH_X402_UNAVAILABLE');
+
+  const offerDetailRes = await globalThis.fetch(`${base}/research/offers/offer:live:1`);
+  assert.equal(offerDetailRes.status, 503);
+  assert.equal((await offerDetailRes.json()).code, 'RESEARCH_X402_UNAVAILABLE');
+
+  const signalsRes = await globalThis.fetch(`${base}/research/signals`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ offerId: 'offer:live:1' }),
+  });
+  assert.equal(signalsRes.status, 503);
+  assert.equal((await signalsRes.json()).code, 'RESEARCH_X402_UNAVAILABLE');
+
+  const keysRes = await globalThis.fetch(`${base}/research/keys`);
+  assert.equal(keysRes.status, 503);
+  assert.equal((await keysRes.json()).code, 'RESEARCH_KEYS_UNAVAILABLE');
+
+  const keyDetailRes = await globalThis.fetch(`${base}/research/keys/research-ed25519-v1`);
+  assert.equal(keyDetailRes.status, 503);
+  assert.equal((await keyDetailRes.json()).code, 'RESEARCH_KEYS_UNAVAILABLE');
+});

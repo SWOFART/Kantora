@@ -34,6 +34,34 @@ import {
 
 export const DEFAULT_COINDESK_RSS_URL = 'https://www.coindesk.com/arc/outboundfeeds/rss/';
 export const DEFAULT_HEDERA_TESTNET_MIRROR_URL = 'https://testnet.mirrornode.hedera.com';
+export const DEFAULT_RSS_USER_AGENT = 'KantoraResearchBot/0.1 (+https://kantora.ikodo.dev)';
+
+const MIN_RATE_LIMIT_BACKOFF_MS = 30_000;
+const DEFAULT_RATE_LIMIT_BACKOFF_MS = 120_000;
+const MAX_RATE_LIMIT_BACKOFF_MS = 300_000;
+
+export interface CoinDeskRssCacheEntry {
+  etag?: string;
+  lastModified?: string;
+  backoffUntilMs?: number;
+}
+
+export interface CoinDeskRssConditionalResult {
+  notModified: boolean;
+  xml?: string;
+  etag?: string;
+  lastModified?: string;
+}
+
+class RssRateLimitError extends Error {
+  readonly retryAfterMs: number;
+
+  constructor(message: string, retryAfterMs: number) {
+    super(message);
+    this.name = 'RssRateLimitError';
+    this.retryAfterMs = retryAfterMs;
+  }
+}
 
 export interface HederaMirrorClient {
   fetchAccountTransactions(
@@ -62,23 +90,89 @@ export function normalizeHederaMirrorTxId(txId: string): string {
   return `${accountPart}-${tsPart}`;
 }
 
-export async function fetchCoinDeskRssXml(options: {
+function parseRetryAfterMs(headerValue: string | null, nowMs: number): number {
+  if (headerValue === null || headerValue.trim().length === 0) {
+    return DEFAULT_RATE_LIMIT_BACKOFF_MS;
+  }
+  const trimmed = headerValue.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number.parseInt(trimmed, 10);
+    return Math.min(
+      MAX_RATE_LIMIT_BACKOFF_MS,
+      Math.max(MIN_RATE_LIMIT_BACKOFF_MS, seconds * 1000),
+    );
+  }
+  const parsedDateMs = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDateMs)) {
+    return Math.min(
+      MAX_RATE_LIMIT_BACKOFF_MS,
+      Math.max(MIN_RATE_LIMIT_BACKOFF_MS, parsedDateMs - nowMs),
+    );
+  }
+  return DEFAULT_RATE_LIMIT_BACKOFF_MS;
+}
+
+export async function fetchCoinDeskRssConditional(options: {
   feedUrl?: string;
   fetchImpl?: typeof fetch;
-} = {}): Promise<string> {
+  etag?: string;
+  lastModified?: string;
+  userAgent?: string;
+  nowMs?: number;
+} = {}): Promise<CoinDeskRssConditionalResult> {
   const feedUrl = readHttpUrl(options.feedUrl ?? DEFAULT_COINDESK_RSS_URL, 'feedUrl');
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const headers: Record<string, string> = {
+    Accept: 'application/rss+xml, application/xml, text/xml',
+    'User-Agent': options.userAgent ?? DEFAULT_RSS_USER_AGENT,
+  };
+  if (options.etag !== undefined && options.etag.length > 0) {
+    headers['If-None-Match'] = options.etag;
+  }
+  if (options.lastModified !== undefined && options.lastModified.length > 0) {
+    headers['If-Modified-Since'] = options.lastModified;
+  }
 
   const response = await fetchImpl(feedUrl, {
     method: 'GET',
-    headers: {
-      Accept: 'application/rss+xml, application/xml, text/xml',
-    },
+    headers,
   });
+
+  const nextEtag = response.headers.get('etag')?.trim() || options.etag;
+  const nextLastModified = response.headers.get('last-modified')?.trim() || options.lastModified;
+
+  if (response.status === 304) {
+    return {
+      notModified: true,
+      ...(nextEtag === undefined ? {} : { etag: nextEtag }),
+      ...(nextLastModified === undefined ? {} : { lastModified: nextLastModified }),
+    };
+  }
+  if (response.status === 429) {
+    const retryAfterMs = parseRetryAfterMs(
+      response.headers.get('retry-after'),
+      options.nowMs ?? Date.now(),
+    );
+    throw new RssRateLimitError('CoinDesk RSS HTTP 429', retryAfterMs);
+  }
   if (!response.ok) {
     throw new Error(`CoinDesk RSS HTTP ${String(response.status)}`);
   }
-  return response.text();
+  return {
+    notModified: false,
+    xml: await response.text(),
+    ...(nextEtag === undefined ? {} : { etag: nextEtag }),
+    ...(nextLastModified === undefined ? {} : { lastModified: nextLastModified }),
+  };
+}
+
+export async function fetchCoinDeskRssXml(options: {
+  feedUrl?: string;
+  fetchImpl?: typeof fetch;
+  userAgent?: string;
+} = {}): Promise<string> {
+  const result = await fetchCoinDeskRssConditional(options);
+  return result.xml ?? '';
 }
 
 export function createHederaMirrorClient(options: {
@@ -155,19 +249,47 @@ export async function pollCoinDeskRssSource(options: {
   observedAt?: string;
   fetchImpl?: typeof fetch;
   resolveAsset?: (item: ParsedRssItem) => EventAssetRef | null;
+  cache?: Map<string, CoinDeskRssCacheEntry>;
 }): Promise<SourcePollOutcome> {
   const nowIso =
     options.observedAt === undefined
       ? new Date().toISOString()
       : readIsoUtcTimestamp(options.observedAt, 'options.observedAt');
+  const nowMs = Date.parse(nowIso);
+  const cached = options.cache?.get(options.source.id);
+
+  if (cached?.backoffUntilMs !== undefined && nowMs < cached.backoffUntilMs) {
+    const errorMessage = `CoinDesk RSS HTTP 429 (backing off until ${new Date(cached.backoffUntilMs).toISOString()})`;
+    return { sourceId: options.source.id, ok: false, errorMessage };
+  }
 
   try {
-    const feedXml = await fetchCoinDeskRssXml({
+    const fetched = await fetchCoinDeskRssConditional({
       feedUrl: options.source.feedUrl,
+      nowMs,
       ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+      ...(cached?.etag === undefined ? {} : { etag: cached.etag }),
+      ...(cached?.lastModified === undefined ? {} : { lastModified: cached.lastModified }),
     });
+
+    options.cache?.set(options.source.id, {
+      ...(fetched.etag === undefined ? {} : { etag: fetched.etag }),
+      ...(fetched.lastModified === undefined ? {} : { lastModified: fetched.lastModified }),
+    });
+
+    if (fetched.notModified) {
+      const existingCursor = await options.store.getCursor(options.source.id);
+      const persisted = await options.store.persistEventsWithCursor({
+        sourceId: options.source.id,
+        cursor: existingCursor,
+        events: [],
+        completedAt: nowIso,
+      });
+      return { sourceId: options.source.id, ok: true, persisted };
+    }
+
     const ingested = await ingestCoinDeskRss({
-      feedXml,
+      feedXml: fetched.xml ?? '',
       sourceId: options.source.id,
       dataSource: options.source.dataSource,
       observedAt: nowIso,
@@ -182,6 +304,13 @@ export async function pollCoinDeskRssSource(options: {
     return { sourceId: options.source.id, ok: true, persisted };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : 'CoinDesk RSS polling failed';
+    if (error instanceof RssRateLimitError) {
+      options.cache?.set(options.source.id, {
+        ...(cached?.etag === undefined ? {} : { etag: cached.etag }),
+        ...(cached?.lastModified === undefined ? {} : { lastModified: cached.lastModified }),
+        backoffUntilMs: nowMs + error.retryAfterMs,
+      });
+    }
     await options.store.recordSourceFailure({
       sourceId: options.source.id,
       failedAt: nowIso,
