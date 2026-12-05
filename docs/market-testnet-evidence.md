@@ -21,7 +21,7 @@ pnpm hedera:verify
 pnpm hedera:market-probe 1000000 0x29ef12f
 
 # Read-only Uniswap V4Quoter call with Foundry's cast.
-SEPOLIA_RPC=https://ethereum-sepolia-rpc.publicnode.com
+SEPOLIA_RPC=https://sepolia.gateway.tenderly.co
 cast chain-id --rpc-url "$SEPOLIA_RPC"
 cast call --rpc-url "$SEPOLIA_RPC" --block 0xbb55cb \
   0x68aFa8b853cAa7a2D40B0F6AEE5C4DbC147C8244 \
@@ -35,4 +35,49 @@ Both quotes use the same nominal testnet USDC input and a stablecoin-to-wrapped-
 
 The pool emitted a successful swap at block `43968896` with `1000000` USDC base units in and `2141140035` WHBAR base units out (21.41140035 WHBAR). The receipt recorded `313974013` tinybar in transaction fees. This independently observed trade proves liquidity at the pool at the time of execution. Its output and fee belong to that transaction. [HashScan receipt](https://hashscan.io/testnet/transaction/0.0.7314364-1796487221-778252000) · [Mirror Node result and pool log](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0x1761f2affed4f048287222a0f8e73294e7e7175538be9d55d0086ca860c479f8)
 
-The funded Kantora Trader run still needs the accounts in [#2](https://github.com/SWOFART/Kantora/issues/2) and a verified comparable reference. The [skipped decision fixture](../packages/contracts/fixtures/skipped-market-decision.mts) exercises the missing-deployment outcome.
+## Kantora-funded execution
+
+The local [#15 drill](../apps/server/src/treasury/README.md) submitted a bounded SaucerSwap v2 exact-input call for **0.1 WHBAR → 0.004073 USDC**. The pre-swap simulation and settled receipt both returned `4073` USDC base units. The signed call required at least `3991`; the parent and child receipts show `10000000` WHBAR base units sent, `4073` USDC base units received, and `25265320` tinybar in fees. This execution used the locally funded testnet account and the same pool as the quotes above, in the reverse direction. [HashScan receipt](https://hashscan.io/testnet/transaction/0.0.11749713-1796494915-723228911) · [Mirror Node result](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0.0.11749713-1796494915-723228911)
+
+Replay the original router call against the state immediately before execution. The transaction was included at block `43972669` (`0x29ef83d`). The replay uses block `0x29ef83c`, where the original caller still held the required balance and allowance. It uses public calldata and an `eth_call`.
+
+```sh
+RESULT=$(curl -fsS 'https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0.0.11749713-1796494915-723228911')
+FROM=$(jq -er .from <<< "$RESULT")
+ROUTER=$(jq -er .to <<< "$RESULT")
+CALLDATA=$(jq -er .function_parameters <<< "$RESULT")
+cast rpc --rpc-url https://testnet.hashio.io/api eth_call \
+  "$(jq -nc --arg from "$FROM" --arg to "$ROUTER" --arg data "$CALLDATA" '{from:$from,to:$to,data:$data,gas:"0xdbba0"}')" \
+  '"0x29ef83c"'
+# Expected ABI result ends in 0fe9 (4073).
+```
+
+## Comparable asset search
+
+For the execution direction above, a Sepolia Uniswap v4 reference also quotes into Circle USDC, but it requires WETH as the input. At `0xbb55cb`, selling `1000000000000` wei of WETH (0.000001 WETH) in the existing pool yields `46817` USDC base units. This establishes that the reverse route quotes independently. The quote alone provides no conversion between WETH and WHBAR.
+
+```sh
+cast call --rpc-url https://sepolia.gateway.tenderly.co --block 0xbb55cb \
+  0x68aFa8b853cAa7a2D40B0F6AEE5C4DbC147C8244 \
+  'quoteExactInputSingle(((address,address,uint24,int24,address),bool,uint128,bytes))(uint256,uint256)' \
+  '((0x1c7d4b196cb0c7b01d743fbc6116a902379c7238,0xfff9976782d46cc05630d1f6ebab18b2324d6b14,3000,60,0x0000000000000000000000000000000000000000),false,1000000000000,0x)'
+```
+
+The factory returned the zero address at fee tiers `50`, `100`, `500`, `1500`, `3000` and `10000` for the following candidates at Hedera block `0x29ef83c`. The available legacy DAI pool uses `0.0.5449` as its other token. Circle lists `0.0.429274` as its testnet USDC.
+
+| Candidate | Checked asset addresses |
+| --- | --- |
+| Circle USDC / Chainlink LINK | `0x0000000000000000000000000000000000068cda` / `0x90a386d59b9a6a4795a011e8f032fc21ed6fefb6` |
+| WHBAR / Chainlink LINK | `0x0000000000000000000000000000000000003ad2` / `0x90a386d59b9a6a4795a011e8f032fc21ed6fefb6` |
+| Circle USDC / legacy DAI | `0x0000000000000000000000000000000000068cda` / `0x0000000000000000000000000000000000001599` |
+
+```sh
+# Use the two addresses from a row above as TOKEN_A and TOKEN_B.
+for FEE in 50 100 500 1500 3000 10000; do
+  cast call --rpc-url https://testnet.hashio.io/api --block 0x29ef83c \
+    0x00000000000000000000000000000000001243ee \
+    'getPool(address,address,uint24)(address)' "$TOKEN_A" "$TOKEN_B" "$FEE"
+done
+```
+
+The **`INCOMPARABLE_QUOTES`** example in the [skipped decision fixture](../packages/contracts/fixtures/skipped-market-decision.mts) records the current outcome. A verified equivalent asset and usable liquidity on both venues are still required for the Trader's reference-price guard. [Circle USDC identifiers](https://www.circle.com/multi-chain-usdc/hedera) · [Chainlink testnet LINK identifiers](https://docs.chain.link/resources/link-token-contracts#hedera-testnet)
