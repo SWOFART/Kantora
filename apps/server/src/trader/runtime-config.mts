@@ -109,6 +109,9 @@ export function parseTradingRuntimeConfig(input: unknown, manifest: HederaDeploy
     maxSlippageBps: readNonNegativeInteger(config.maxSlippageBps, 'maxSlippageBps'),
     swapTtlMs: readPositiveInteger(config.swapTtlMs, 'swapTtlMs'),
   };
+  if (trade.maxReferenceShortfallBps >= 10_000 || trade.maxSlippageBps >= 10_000) {
+    throw new RangeError('Price guards must be below 10,000 basis points');
+  }
   const budgets = readObject(config.budgets, 'budgets');
   const limits = new Map(Object.entries(budgets).map(([asset, value]) => {
     const raw = readObject(value, `budgets.${asset}`);

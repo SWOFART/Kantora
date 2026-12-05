@@ -66,7 +66,8 @@ export function createHcsPublisher(options: {
       const message = readObject(raw, 'HCS message');
       if (message.consensus_timestamp !== tx.consensus_timestamp || typeof message.message !== 'string'
         || Buffer.from(message.message, 'base64').toString('utf8') !== row.digest
-        || (typeof message.sequence_number !== 'number' && typeof message.sequence_number !== 'string')) continue;
+        || (typeof message.sequence_number !== 'string'
+          && (typeof message.sequence_number !== 'number' || !Number.isSafeInteger(message.sequence_number)))) continue;
       const sequence = readPositiveBaseUnits(String(message.sequence_number), 'HCS sequence');
       await db.query(
         "UPDATE trader_attestations SET state = 'confirmed', sequence_number = $3 WHERE decision_id = $1 AND tx_id = $2",

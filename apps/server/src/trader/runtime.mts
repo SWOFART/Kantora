@@ -125,7 +125,8 @@ export async function createTradingRuntime(args: {
     dataSource: 'live', events, decisions, quotes, now,
     research: {
       findOffer(event) {
-        return Promise.resolve(x402.getOffer(`offer:${event.id}`));
+        const offer = x402.getOffer(`offer:${event.id}`);
+        return Promise.resolve(offer?.keyId === keyRing.getActiveVerificationKey().keyId ? offer : undefined);
       },
       purchase: async (order) => deliver(order, await gateway.pay(order)),
       async lookup(order) {
