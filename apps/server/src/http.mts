@@ -1,9 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Pool } from 'pg';
+import { AGENT_IDENTITY_SCHEMA_VERSION, SEPOLIA_CHAIN_ID } from '@kantora/contracts/agent-identity';
 import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-manifest';
 import { TRADER_API_VERSION } from '../../../packages/contracts/src/event-decision-reads.mts';
 import { toEventReadProjection } from '../../../packages/contracts/src/events.mts';
 import { checkDatabaseHealth } from './db/pool.mts';
+import type { AgentDirectory } from './identity/agent-directory.mts';
 import type { DurableIngestionStore } from './ingestion/event-store.mts';
 import type { TrustedSourceStore } from './ingestion/trusted-sources.mts';
 import {
@@ -45,6 +47,7 @@ export interface HttpServerOptions {
   worker: KantoraWorker;
   manifest: HederaDeploymentManifest;
   stagingUrl: string;
+  agentDirectory?: AgentDirectory;
   trustedSources?: TrustedSourceStore;
   ingestionStore?: DurableIngestionStore;
   decisions?: PublishedDecisionReader;
@@ -209,6 +212,8 @@ export function buildLlmsTxt(options: Pick<HttpServerOptions, 'manifest' | 'stag
     '## Free Discovery & Read-Only Endpoints',
     `- GET ${baseUrl}/health — service, database, worker, and ingestion source freshness status`,
     `- GET ${baseUrl}/manifest — public Hedera network, tokens, SaucerSwap contracts, and provisioned agent accounts`,
+    `- GET ${baseUrl}/agents — discoverable ENSv2 (Sepolia) and HCS-14 agent identities`,
+    `- GET ${baseUrl}/agents/{ensName} — resolve a single agent by ENS name (explicit 404 missing / 410 expired outcomes)`,
     `- GET ${baseUrl}/events — live ingested official announcements and confirmed wallet swaps`,
     `- GET ${baseUrl}/events/{id} — single live event with primary source evidence`,
     `- GET ${baseUrl}/decisions — published trading decisions`,
@@ -291,6 +296,56 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
         return;
       }
       writeJson(res, 200, options.manifest);
+      return;
+    }
+
+    if (pathname === '/agents' && options.agentDirectory !== undefined) {
+      const body = {
+        schemaVersion: AGENT_IDENTITY_SCHEMA_VERSION,
+        network: 'sepolia',
+        chainId: SEPOLIA_CHAIN_ID,
+        rootDomain: options.agentDirectory.rootDomain,
+        agents: options.agentDirectory.listActive(),
+      };
+      if (method === 'HEAD') {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end();
+        return;
+      }
+      writeJson(res, 200, body);
+      return;
+    }
+
+    const agentMatch = /^\/agents\/([^/]+)$/.exec(pathname);
+    if (agentMatch !== null && options.agentDirectory !== undefined) {
+      const ensName = decodeId(agentMatch[1]);
+      if (ensName === undefined) {
+        writeJson(res, 400, {
+          schemaVersion: AGENT_IDENTITY_SCHEMA_VERSION,
+          status: 'invalid_name',
+          reason: 'INVALID_ENS_NAME',
+          message: 'Malformed URL-encoded ENS name.',
+        });
+        return;
+      }
+      const outcome = await options.agentDirectory.resolve(ensName);
+      const statusCode =
+        outcome.status === 'resolved'
+          ? 200
+          : outcome.status === 'missing'
+            ? 404
+            : outcome.status === 'expired'
+              ? 410
+              : outcome.status === 'invalid_name'
+                ? 400
+                : 503;
+      const body = outcome.status === 'resolved' ? outcome.identity : outcome;
+      if (method === 'HEAD') {
+        res.writeHead(statusCode, { 'content-type': 'application/json; charset=utf-8' });
+        res.end();
+        return;
+      }
+      writeJson(res, statusCode, body);
       return;
     }
 

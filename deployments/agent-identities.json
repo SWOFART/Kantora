@@ -1,0 +1,135 @@
+{
+  "schemaVersion": "kantora.agent-identity.v1",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "rootDomain": "kantora.eth",
+  "registryAddress": "0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e",
+  "resolverAddress": "0x8FADE66B79cC9f707aB26799354482EB93a5B7dD",
+  "nameWrapperAddress": "0x0635513f179D50A207757E05759CbD106d7dFcE8",
+  "ownerAddress": null,
+  "hcs14Registry": "hedera-hcs14",
+  "agents": [
+    {
+      "subnameLabel": null,
+      "role": "orchestrator",
+      "displayName": "Kantora Autonomous Hedera Agent Suite",
+      "description": "Public entry point for Kantora Research, Trader, and Treasury agents operating on Hedera testnet.",
+      "capabilities": [
+        "agent-discovery",
+        "health-monitoring",
+        "deployment-manifest",
+        "llms-txt-discovery"
+      ],
+      "expiresAt": "2027-12-31T23:59:59Z",
+      "scopedUpdater": null,
+      "allowedKeys": [
+        "url",
+        "description",
+        "kantora.role",
+        "kantora.capabilities",
+        "kantora.endpoints",
+        "kantora.hcs14",
+        "kantora.expires_at"
+      ],
+      "hcs14TopicId": null,
+      "hcs14SequenceNumber": null
+    },
+    {
+      "subnameLabel": "research",
+      "role": "research",
+      "displayName": "Kantora Research Agent",
+      "description": "Ingests CoinDesk RSS, authorized X timelines, and confirmed Hedera wallet swaps; sells Ed25519-signed signals over x402 v2.",
+      "capabilities": [
+        "news-ingestion",
+        "wallet-swap-verification",
+        "rhizo-inference",
+        "x402-signal-seller",
+        "ed25519-key-rotation"
+      ],
+      "expiresAt": "2027-12-31T23:59:59Z",
+      "scopedUpdater": null,
+      "allowedKeys": [
+        "url",
+        "description",
+        "kantora.role",
+        "kantora.capabilities",
+        "kantora.endpoints",
+        "kantora.payment",
+        "kantora.hedera.account",
+        "kantora.hedera.network",
+        "kantora.hcs14",
+        "kantora.expires_at"
+      ],
+      "hcs14TopicId": null,
+      "hcs14SequenceNumber": null
+    },
+    {
+      "subnameLabel": "trader",
+      "role": "trader",
+      "displayName": "Kantora Trader Agent",
+      "description": "Evaluates signed research against Uniswap v4 reference quotes and SaucerSwap V2 executable quotes, enforcing slippage and budget bounds.",
+      "capabilities": [
+        "uniswap-v4-reference-quote",
+        "saucerswap-v2-execution",
+        "x402-signal-buyer",
+        "direct-x-policy-execution",
+        "hcs-decision-attestation"
+      ],
+      "expiresAt": "2027-12-31T23:59:59Z",
+      "scopedUpdater": null,
+      "allowedKeys": [
+        "url",
+        "description",
+        "kantora.role",
+        "kantora.capabilities",
+        "kantora.endpoints",
+        "kantora.payment",
+        "kantora.hedera.account",
+        "kantora.hedera.network",
+        "kantora.hcs14",
+        "kantora.expires_at"
+      ],
+      "hcs14TopicId": null,
+      "hcs14SequenceNumber": null
+    },
+    {
+      "subnameLabel": "treasury",
+      "role": "treasury",
+      "displayName": "Kantora Treasury Agent",
+      "description": "Enforces atomic PostgreSQL reservations, per-action and daily spending caps, operator pause, and scheduled prefunded Hedera top-ups.",
+      "capabilities": [
+        "atomic-budget-reservations",
+        "daily-spend-limits",
+        "operator-pause",
+        "scheduled-hedera-topups"
+      ],
+      "expiresAt": "2027-12-31T23:59:59Z",
+      "scopedUpdater": null,
+      "allowedKeys": [
+        "url",
+        "description",
+        "kantora.role",
+        "kantora.capabilities",
+        "kantora.endpoints",
+        "kantora.hedera.account",
+        "kantora.hedera.network",
+        "kantora.hcs14",
+        "kantora.expires_at"
+      ],
+      "hcs14TopicId": null,
+      "hcs14SequenceNumber": null
+    },
+    {
+      "subnameLabel": "expired",
+      "role": "research",
+      "displayName": "Expired Demo Agent (Verification Fixture)",
+      "description": "Intentionally expired subname used to verify explicit HTTP 410 expired-name handling.",
+      "capabilities": ["expiry-verification"],
+      "expiresAt": "2026-01-01T00:00:00Z",
+      "scopedUpdater": null,
+      "allowedKeys": ["url"],
+      "hcs14TopicId": null,
+      "hcs14SequenceNumber": null
+    }
+  ]
+}

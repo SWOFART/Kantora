@@ -4,6 +4,11 @@ import { loadServerConfig } from './config.mts';
 import { createDbPool, createPgTransactionalClient } from './db/pool.mts';
 import { createKantoraHttpServer } from './http.mts';
 import { createHcsPublisher } from './hedera/decision-attestations.mts';
+import {
+  createAgentDirectory,
+  createSepoliaEnsReader,
+  loadAgentIdentityDirectoryFromPath,
+} from './identity/agent-directory.mts';
 import { createOwnerAuthResolver } from './http/owner-auth.mts';
 import { createResearchHttpHandler } from './http/research-routes.mts';
 import { createHederaMirrorClient } from './ingestion/live-fetchers.mts';
@@ -238,11 +243,33 @@ async function start(): Promise<void> {
     ],
   });
 
+  const agentDirectoryConfig = loadAgentIdentityDirectoryFromPath(config.agentIdentitiesPath);
+  const agentDirectory = createAgentDirectory({
+    directory: agentDirectoryConfig,
+    manifest: config.hederaManifest,
+    stagingUrl: config.publicStagingUrl,
+    ...(config.ensRootDomainOverride === undefined
+      ? {}
+      : { rootDomainOverride: config.ensRootDomainOverride }),
+    hcsTopicId: config.hcsTopicId,
+    hcs14TopicIdOverride: config.hcs14TopicId,
+    hcs14SequenceOverride: config.hcs14SequenceNumber,
+    x402FacilitatorUrl: config.research.x402FacilitatorUrl,
+    x402OfferAsset: config.research.offerPaymentAsset,
+    x402OfferPriceBaseUnits: config.research.offerPriceBaseUnits,
+    x402RecipientAccountId: config.research.recipientAccountId,
+    onchainReader: createSepoliaEnsReader({
+      rpcUrl: config.ensSepoliaRpcUrl,
+      registryAddress: agentDirectoryConfig.registryAddress,
+    }),
+  });
+
   const server = createKantoraHttpServer({
     pool,
     worker,
     manifest: config.hederaManifest,
     stagingUrl: config.publicStagingUrl,
+    agentDirectory,
     trustedSources,
     ingestionStore,
     decisions: {
