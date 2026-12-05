@@ -4,7 +4,6 @@ import {
   readDecimalBaseUnits, readEvmAddress, readHederaEntityId, readNetworkId, readNonEmptyString,
   readNonNegativeInteger, readObject, readPositiveBaseUnits, readPositiveInteger,
 } from '../../../../packages/contracts/src/canonical-json.mts';
-import { parseSignalVerificationKey } from '../../../../packages/contracts/src/signed-signals.mts';
 import { uniswapPoolId, type LiveQuoteConfig } from './live-quotes.mts';
 import type { PaidTradeInput } from './paid-research-trader.mts';
 
@@ -28,7 +27,7 @@ function token(value: unknown, path: string, allowNative = false) {
   };
 }
 
-export function parseTradingRuntimeConfig(input: unknown, manifest: HederaDeploymentManifest) {
+export function parseTradingRuntimeConfig(input: unknown, manifest: HederaDeploymentManifest, issuerId: string) {
   const config = readObject(input, 'trading config');
   const reference = readObject(config.reference, 'reference');
   const execution = readObject(config.execution, 'execution');
@@ -86,7 +85,6 @@ export function parseTradingRuntimeConfig(input: unknown, manifest: HederaDeploy
   if (researchConfig.publicationPermission !== undefined && typeof researchConfig.publicationPermission !== 'boolean') {
     throw new TypeError('research.publicationPermission must be boolean');
   }
-  const verifyKey = parseSignalVerificationKey(researchConfig.verificationKey);
   const price = readPositiveBaseUnits(researchConfig.priceBaseUnits, 'research.priceBaseUnits');
   const rawPaymentAsset = readNonEmptyString(researchConfig.paymentAsset, 'research.paymentAsset');
   const paymentAsset = rawPaymentAsset === 'HBAR' ? rawPaymentAsset : readHederaEntityId(rawPaymentAsset, 'research.paymentAsset');
@@ -97,8 +95,8 @@ export function parseTradingRuntimeConfig(input: unknown, manifest: HederaDeploy
   const trade: Omit<PaidTradeInput, 'eventId'> = {
     market: quotes.market,
     research: {
-      buyer: trader.accountId, issuerId: verifyKey.issuerId,
-      topic: readNonEmptyString(researchConfig.topic, 'research.topic'),
+      buyer: trader.accountId, issuerId: readNonEmptyString(issuerId, 'research.issuerId'),
+      topic: 'official-announcement',
       remainingBudgetBaseUnits: readDecimalBaseUnits(researchConfig.budgetBaseUnits, 'research.budgetBaseUnits'),
       maxPriceBaseUnits: price, expectedPaymentAsset: paymentAsset,
       expectedNetwork: 'hedera-testnet', expectedRecipient: research.accountId,
@@ -123,26 +121,17 @@ export function parseTradingRuntimeConfig(input: unknown, manifest: HederaDeploy
   if (![inputTokenId, 'HBAR', paymentAsset].every((asset) => limits.has(asset))) {
     throw new TypeError('Configure funding limits for the swap input, research payment and HBAR fees');
   }
-  const rhizo = readObject(researchConfig.rhizo, 'research.rhizo');
   return {
-    quotes, trade, limits, verifyKey, price, inputTokenId, outputTokenId, paymentAsset,
+    quotes, trade, limits, inputTokenId, outputTokenId, paymentAsset,
     liquidityBaseUnits: readPositiveBaseUnits(execution.liquidityCapBaseUnits, 'execution.liquidityCapBaseUnits'),
     paymentFeeBaseUnits: readPositiveBaseUnits(researchConfig.feeCapBaseUnits, 'research.feeCapBaseUnits'),
     gas: readPositiveInteger(execution.gas, 'execution.gas'),
-    offerValiditySeconds: readPositiveInteger(researchConfig.validitySeconds, 'research.validitySeconds'),
     benefitUrl: url(config.benefitUrl, 'benefitUrl'),
-    rhizo: {
-      endpointUrl: url(rhizo.url, 'Rhizo endpoint'),
-      model: readNonEmptyString(rhizo.model, 'Rhizo model'),
-      network: readNetworkId(rhizo.network, 'Rhizo network'),
-      costAsset: readNonEmptyString(rhizo.costAsset, 'Rhizo cost asset'),
-      defaultCostBaseUnits: readDecimalBaseUnits(rhizo.costBaseUnits, 'Rhizo cost'),
-    },
     payer: trader.accountId, payerEvmAddress: trader.evmAddress, recipient: research.accountId,
   };
 }
 
-export function loadTradingRuntimeConfig(path: string, manifest: HederaDeploymentManifest) {
+export function loadTradingRuntimeConfig(path: string, manifest: HederaDeploymentManifest, issuerId: string) {
   const input: unknown = JSON.parse(readFileSync(path, 'utf8'));
-  return parseTradingRuntimeConfig(input, manifest);
+  return parseTradingRuntimeConfig(input, manifest, issuerId);
 }

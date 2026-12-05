@@ -2,7 +2,7 @@ import type { ModuleStatus, ModuleTickContext, RuntimeModule } from './types.mts
 import { createPgTransactionalClient } from '../db/pool.mts';
 import { PostgresTreasuryStore } from '../persistence/postgres-treasury-store.mts';
 
-export function createTreasuryModule(): RuntimeModule {
+export function createTreasuryModule(topUps?: { runCycle(): Promise<number> }): RuntimeModule {
   return {
     name: 'treasury',
     async tick(context: ModuleTickContext): Promise<ModuleStatus> {
@@ -15,6 +15,7 @@ export function createTreasuryModule(): RuntimeModule {
         : await new PostgresTreasuryStore(createPgTransactionalClient(context.pool))
           .readPause({ network: 'hedera-testnet', payer });
       const operatorPaused = context.operatorPaused || pause === true;
+      const topUpsCompleted = await topUps?.runCycle() ?? 0;
       return {
         name: 'treasury',
         state: operatorPaused ? 'paused' : 'ready',
@@ -23,6 +24,8 @@ export function createTreasuryModule(): RuntimeModule {
           activeCommitments,
           operatorPaused,
           traderFundingConfigured: pause !== undefined,
+          topUpsConfigured: topUps !== undefined,
+          topUpsCompleted,
           accountProvisioned: context.manifest.accounts.treasury.accountId !== null,
           accountId: context.manifest.accounts.treasury.accountId,
         },

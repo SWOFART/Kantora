@@ -66,6 +66,7 @@ interface BenefitEstimate {
   researchCostBaseUnits: string;
   executionCostBaseUnits: string;
   evidence: string;
+  validUntil?: string;
 }
 
 interface Evaluation {
@@ -96,7 +97,8 @@ interface SwapReceipt {
 
 export type SwapOutcome =
   | { status: 'UNKNOWN' }
-  | { status: 'FAILED'; reason?: 'SWAP_FAILED' | 'SWAP_RESERVATION_REJECTED' | 'OPERATOR_PAUSED' }
+  | { status: 'FAILED'; reason?: 'SWAP_FAILED' | 'SWAP_RESERVATION_REJECTED' | 'OPERATOR_PAUSED'
+    | 'X_AUTHORIZATION_REVOKED' | 'SWAP_PRECHECK_FAILED' | 'SWAP_DEADLINE_EXPIRED' }
   | { status: 'CONFIRMED'; receipt: SwapReceipt };
 
 export type PaidTradeRecord = {
@@ -342,7 +344,11 @@ async function evaluateTrade(
   }
 
   const nowMs = adapters.now().getTime();
-  const deadlineMs = Math.min(nowMs + input.swapTtlMs, validUntilMs, Date.parse(checked.signal.payload.expiresAt));
+  const estimateExpiry = estimate.validUntil === undefined ? Infinity : Date.parse(estimate.validUntil);
+  const deadlineMs = Math.min(nowMs + input.swapTtlMs, validUntilMs, Date.parse(checked.signal.payload.expiresAt), estimateExpiry);
+  if (Number.isNaN(deadlineMs) || estimateExpiry <= nowMs) {
+    return skip(record, 'EXPECTED_BENEFIT_EXPIRED', adapters, evaluation);
+  }
   if (deadlineMs <= nowMs) {
     return skip(record, validUntilMs <= nowMs ? 'STALE_QUOTE' : 'SIGNAL_EXPIRED', adapters, evaluation);
   }

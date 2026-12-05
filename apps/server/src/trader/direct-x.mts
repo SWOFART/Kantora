@@ -2,7 +2,8 @@ import {
   readIsoUtcTimestamp, readNonNegativeInteger, readObject, readPositiveBaseUnits, readStableXUserId,
 } from '../../../../packages/contracts/src/canonical-json.mts';
 import { parseDirectXTokenPost, type DirectXTokenPost } from '../../../../packages/contracts/src/events.mts';
-import type { DecisionRead } from '../../../../packages/contracts/src/event-decision-reads.mts';
+import type { DecisionEvidence, DecisionRead } from '../../../../packages/contracts/src/event-decision-reads.mts';
+import { publicQuotes } from './decision-evidence.mts';
 import type { SqlQueryExecutor, TransactionalSqlClient } from '../persistence/postgres-stores.mts';
 import { readMarketQuotes, type MarketQuotes, type QuoteProvider, type TradingMarket } from './market-quotes.mts';
 import type { SwapIntent, SwapOutcome } from './paid-research-trader.mts';
@@ -32,6 +33,8 @@ interface DecisionRow {
   reason: string | null;
   intent: SwapIntent | null;
   confirmed_at: string | Date | null;
+  quotes: MarketQuotes | null;
+  receipt: DecisionEvidence['swapReceipt'] | null;
 }
 
 export function parseXPurchasePolicy(input: unknown) {
@@ -64,7 +67,7 @@ export function checkXPurchase(
 ): string | undefined {
   const publishedAt = Date.parse(post.publishedAt);
   const instant = now.getTime();
-  if (!policy?.enabled || policy.author_id !== post.authorId || policy.enabled_since === null
+  if (post.dataSource !== 'live' || !policy?.enabled || policy.author_id !== post.authorId || policy.enabled_since === null
     || publishedAt < new Date(policy.enabled_since).getTime() || publishedAt > instant) return 'X_PERMISSION_REQUIRED';
   const { startAt, endAt, cooldownSeconds, purchaseCount, cap } = policy.controls;
   if ((startAt !== undefined && (instant < Date.parse(startAt) || publishedAt < Date.parse(startAt)))
@@ -192,6 +195,22 @@ export class DirectXStore {
       return { ...policy, status: 'SKIPPED', action: 'SKIP', reason: { code: reason ?? 'X_CHECK_FAILED' } };
     });
   }
+
+  async evidence(id: string): Promise<DecisionEvidence | undefined> {
+    const { rows } = await this.#db.query<DecisionRow>(
+      "SELECT * FROM direct_x_decisions WHERE id = $1 AND status <> 'queued'", [id],
+    );
+    const row = rows.at(0);
+    if (row === undefined) return undefined;
+    return {
+      source: { eventId: `evt:x:live:${row.post.postId}`, url: row.post.permalink },
+      baseline: { action: 'SKIP', reason: 'X_AUTHORIZATION_REQUIRED', amountInBaseUnits: row.intent?.quote.amountInBaseUnits ?? '0' },
+      ...(row.quotes === null ? {} : { finalQuotes: publicQuotes(row.quotes) }),
+      budgetStatus: row.status === 'confirmed' ? 'RESERVED' : row.status === 'pending' ? 'CHECKED' : 'UNASSESSED',
+      publicationPermission: false,
+      swapReceipt: row.receipt ?? undefined,
+    };
+  }
 }
 
 export async function runDirectXCycle(options: {
@@ -208,14 +227,18 @@ export async function runDirectXCycle(options: {
   allocate: () => string;
   capacity: () => Promise<bigint>;
   submit: (intent: SwapIntent, recheck: (tx: SqlQueryExecutor) => Promise<boolean>) => Promise<SwapOutcome>;
-  lookup: (intent: SwapIntent) => Promise<SwapOutcome>;
+  lookup: (intent: SwapIntent, recheck: (tx: SqlQueryExecutor) => Promise<boolean>) => Promise<SwapOutcome>;
   paused: () => boolean;
   now: () => Date;
 }) {
   for (const row of await options.store.list(!options.paused())) {
     try {
       if (row.intent !== null) {
-        await options.store.finish(row.id, await options.lookup(row.intent));
+        const intent = row.intent;
+        const version = row.policy_version;
+        if (version === null) continue;
+        await options.store.finish(row.id, await options.lookup(intent, (tx) =>
+          options.store.canSign(tx, row, intent, version, options.inputTokenId, options.now())));
         continue;
       }
       const post = parseDirectXTokenPost(row.post);

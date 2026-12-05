@@ -24,7 +24,9 @@ export interface ResearchHttpDependencies {
   x402Service?: ResearchX402Service;
   keyRing?: ResearchKeyRing;
   liveSourcesOnly?: boolean;
-  ownerOnlyPurchases?: boolean;
+  protectedBuyer?: string;
+  putDirectPolicy?: (author: string, policy: unknown) => Promise<unknown>;
+  createTopUp?: (body: unknown) => Promise<unknown>;
   resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
 }
 
@@ -90,6 +92,16 @@ export function createResearchHttpHandler(
     const method = request.method.toUpperCase();
 
     try {
+      const purchasePolicy = /^\/sources\/x\/([1-9]\d{0,24})\/purchase-policy$/.exec(pathname);
+      if (method === 'POST' && purchasePolicy !== null && deps.putDirectPolicy !== undefined) {
+        await requireOwner(request);
+        const policy = await deps.putDirectPolicy(purchasePolicy[1], await parseJsonBody(request));
+        return policy === undefined ? jsonResponse(404, { code: 'X_SOURCE_NOT_FOUND' }) : jsonResponse(200, { policy });
+      }
+      if (method === 'POST' && pathname === '/treasury/top-ups' && deps.createTopUp !== undefined) {
+        await requireOwner(request);
+        return jsonResponse(201, { topUp: await deps.createTopUp(await parseJsonBody(request)) });
+      }
       // --- Public read-only Trusted Sources & Health routes ---
       if (method === 'GET' && pathname === '/sources') {
         const dataSource = sourceScope(url.searchParams.get('dataSource') || undefined);
@@ -189,7 +201,12 @@ export function createResearchHttpHandler(
       }
 
       if (method === 'GET' && pathname.startsWith('/research/offers/') && deps.x402Service !== undefined) {
-        const offerId = decodeURIComponent(pathname.slice('/research/offers/'.length));
+        let offerId: string;
+        try {
+          offerId = decodeURIComponent(pathname.slice('/research/offers/'.length));
+        } catch {
+          return jsonResponse(400, { code: 'INVALID_REQUEST', message: 'Malformed offerId path encoding' });
+        }
         const offer = deps.x402Service.getOffer(offerId);
         if (offer === undefined) {
           return jsonResponse(404, {
@@ -209,7 +226,12 @@ export function createResearchHttpHandler(
       }
 
       if (method === 'GET' && pathname.startsWith('/research/keys/') && deps.keyRing !== undefined) {
-        const keyId = decodeURIComponent(pathname.slice('/research/keys/'.length));
+        let keyId: string;
+        try {
+          keyId = decodeURIComponent(pathname.slice('/research/keys/'.length));
+        } catch {
+          return jsonResponse(400, { code: 'INVALID_REQUEST', message: 'Malformed keyId path encoding' });
+        }
         const key = deps.keyRing.resolveVerificationKey(deps.keyRing.issuerId, keyId);
         if (key === undefined) {
           return jsonResponse(404, {
@@ -222,8 +244,8 @@ export function createResearchHttpHandler(
 
       // --- x402 Paid Research Signal Purchase route ---
       if (method === 'POST' && pathname === '/research/signals' && deps.x402Service !== undefined) {
-        if (deps.ownerOnlyPurchases === true) await requireOwner(request);
         const body = await parseJsonBody(request);
+        if (deps.protectedBuyer !== undefined && body.buyer === deps.protectedBuyer) await requireOwner(request);
         const idempotencyKeyHeader = request.headers.get('idempotency-key');
         const idempotencyKey =
           idempotencyKeyHeader !== null && idempotencyKeyHeader.trim().length > 0

@@ -4,6 +4,13 @@ import {
   parseHederaDeploymentManifest,
   type HederaDeploymentManifest,
 } from '@kantora/contracts/deployment-manifest';
+import type { SupportedPoolConfig } from './ingestion/wallet-activity.mts';
+import {
+  parseRotatedVerificationKeysJson,
+  parseSupportedPoolsJson,
+  validateResearchRuntimeConfig,
+  type ResearchRuntimeConfig,
+} from './research/runtime-bootstrap.mts';
 
 export interface ServerConfig {
   host: string;
@@ -16,10 +23,13 @@ export interface ServerConfig {
   enableCoinDeskRss: boolean;
   coinDeskRssUrl: string;
   hederaWatchAccountId: string | null;
+  xBearerToken?: string;
+  supportedHederaPools: readonly SupportedPoolConfig[];
   operatorPaused: boolean;
   ownerApiToken?: string;
   manifestPath: string;
   hederaManifest: HederaDeploymentManifest;
+  research: ResearchRuntimeConfig;
   tradingConfigPath?: string;
 }
 
@@ -48,6 +58,11 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
     return false;
   }
   throw new TypeError(`${name} must be true or false`);
+}
+
+function readOptionalEnv(name: string): string | undefined {
+  const raw = process.env[name]?.trim();
+  return raw && raw.length > 0 ? raw : undefined;
 }
 
 export function loadManifestFromPath(manifestPath: string): HederaDeploymentManifest {
@@ -79,12 +94,61 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
   const coinDeskRssUrl =
     process.env.COINDESK_RSS_URL?.trim() || 'https://www.coindesk.com/arc/outboundfeeds/rss/';
   const hederaWatchAccountId = process.env.HEDERA_WATCH_ACCOUNT_ID?.trim() || null;
+  const xBearerToken = readOptionalEnv('X_BEARER_TOKEN');
+  const tradingPath = readOptionalEnv('KANTORA_TRADER_CONFIG_PATH');
+  const supportedPoolsRaw = readOptionalEnv('SUPPORTED_HEDERA_POOLS_JSON');
+  const supportedHederaPools =
+    supportedPoolsRaw === undefined ? [] : parseSupportedPoolsJson(supportedPoolsRaw);
   const operatorPaused = readBoolEnv('OPERATOR_PAUSED', false);
-  const ownerApiToken = process.env.KANTORA_OWNER_API_TOKEN?.trim() || undefined;
+  const ownerApiToken = readOptionalEnv('KANTORA_OWNER_API_TOKEN');
   const manifestRel =
     process.env.HEDERA_MANIFEST_PATH?.trim() || 'deployments/hedera-testnet.manifest.json';
   const manifestPath = resolve(repoRoot, manifestRel);
   const hederaManifest = loadManifestFromPath(manifestPath);
+
+  const rotatedKeysRaw = readOptionalEnv('RESEARCH_ROTATED_KEYS_JSON');
+  const research = validateResearchRuntimeConfig({
+    issuerId: readOptionalEnv('RESEARCH_ISSUER_ID') ?? 'kantora-research-testnet',
+    keyId: readOptionalEnv('RESEARCH_KEY_ID') ?? 'research-ed25519-v1',
+    signingKeyValidFrom:
+      readOptionalEnv('RESEARCH_KEY_VALID_FROM') ?? '2026-12-01T00:00:00Z',
+    ...(readOptionalEnv('RESEARCH_SIGNING_PRIVATE_KEY_PKCS8_B64') === undefined
+      ? {}
+      : {
+          signingPrivateKeyPkcs8Base64: readOptionalEnv(
+            'RESEARCH_SIGNING_PRIVATE_KEY_PKCS8_B64',
+          ),
+        }),
+    ...(readOptionalEnv('RESEARCH_SIGNING_PUBLIC_KEY_SPKI_B64') === undefined
+      ? {}
+      : {
+          signingPublicKeySpkiBase64: readOptionalEnv(
+            'RESEARCH_SIGNING_PUBLIC_KEY_SPKI_B64',
+          ),
+        }),
+    rotatedVerificationKeys:
+      rotatedKeysRaw === undefined ? [] : parseRotatedVerificationKeysJson(rotatedKeysRaw),
+    ...(readOptionalEnv('RHIZO_ENDPOINT_URL') === undefined
+      ? {}
+      : { rhizoEndpointUrl: readOptionalEnv('RHIZO_ENDPOINT_URL') }),
+    ...(readOptionalEnv('RHIZO_MODEL') === undefined
+      ? {}
+      : { rhizoModel: readOptionalEnv('RHIZO_MODEL') }),
+    ...(readOptionalEnv('RHIZO_API_KEY') === undefined
+      ? {}
+      : { rhizoApiKey: readOptionalEnv('RHIZO_API_KEY') }),
+    rhizoNetwork: readOptionalEnv('RHIZO_NETWORK') ?? 'rhizo-testnet',
+    rhizoCostAsset: readOptionalEnv('RHIZO_COST_ASSET') ?? 'USDC',
+    rhizoDefaultCostBaseUnits: readOptionalEnv('RHIZO_DEFAULT_COST_BASE_UNITS') ?? '1000',
+    offerPriceBaseUnits: readOptionalEnv('RESEARCH_OFFER_PRICE_BASE_UNITS') ?? '50000',
+    offerPaymentAsset:
+      readOptionalEnv('RESEARCH_OFFER_PAYMENT_ASSET') ?? hederaManifest.tokens.usdc.tokenId,
+    offerValiditySeconds: readIntEnv('RESEARCH_OFFER_VALIDITY_SECONDS', 900, 60, 86_400),
+    offerTtlSeconds: readIntEnv('RESEARCH_OFFER_TTL_SECONDS', 3600, 60, 604_800),
+    recipientAccountId:
+      readOptionalEnv('RESEARCH_RECIPIENT_ACCOUNT_ID') ??
+      hederaManifest.accounts.research.accountId,
+  });
 
   return {
     host,
@@ -97,11 +161,13 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     enableCoinDeskRss,
     coinDeskRssUrl,
     hederaWatchAccountId,
+    ...(xBearerToken === undefined ? {} : { xBearerToken }),
+    supportedHederaPools,
     operatorPaused,
-    ownerApiToken,
+    ...(ownerApiToken === undefined ? {} : { ownerApiToken }),
     manifestPath,
     hederaManifest,
-    tradingConfigPath: process.env.KANTORA_TRADER_CONFIG_PATH?.trim()
-      ? resolve(repoRoot, process.env.KANTORA_TRADER_CONFIG_PATH.trim()) : undefined,
+    tradingConfigPath: tradingPath === undefined ? undefined : resolve(repoRoot, tradingPath),
+    research,
   };
 }

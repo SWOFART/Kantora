@@ -66,8 +66,12 @@ test('staging serves published events and redacted decisions and preserves event
   rows.set(decisionId, {
     id: decisionId, event_id: event.id, data_source: 'live', phase: 'COMPLETE',
     payload: {
+      decision: { id: decisionId, eventId: event.id, dataSource: 'live' },
       phase: 'COMPLETE',
-      baseline: { ruleVersion: 'paid-research-v1', input: { internal: 'private-input' } },
+      baseline: {
+        event, action: 'SKIP', amountInBaseUnits: '1000', reason: 'PAID_RESEARCH_REQUIRED',
+        ruleVersion: 'paid-research-v1', input: { internal: 'private-input' },
+      },
       researchReceipt: { receiptId: 'private-receipt' },
       result: { action: 'SKIP', reason: 'STALE_QUOTE' },
     },
@@ -84,6 +88,9 @@ test('staging serves published events and redacted decisions and preserves event
     ruleVersion: 'paid-research-v1', status: 'SKIPPED', action: 'SKIP', reason: { code: 'STALE_QUOTE' },
   });
   assert.deepEqual((await (await read('/decisions')).json()).decisions, [published.decision]);
+  assert.equal(published.evidence.source.url, event.evidence.url);
+  assert.equal(published.evidence.researchPayment, undefined);
+  assert.equal(JSON.stringify(published).includes('private-input'), false);
   assert.equal((await read('/decisions/%ZZ')).status, 400);
 
   const x = await post('/sources/x', { ...fixtureXProfileSource, dataSource: 'live' }, ownerToken);

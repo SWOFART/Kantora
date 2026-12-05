@@ -3,23 +3,36 @@ import { fileURLToPath } from 'node:url';
 import { loadServerConfig } from './config.mts';
 import { createDbPool, createPgTransactionalClient } from './db/pool.mts';
 import { createKantoraHttpServer } from './http.mts';
+import { createHcsPublisher } from './hedera/decision-attestations.mts';
 import { createOwnerAuthResolver } from './http/owner-auth.mts';
 import { createResearchHttpHandler } from './http/research-routes.mts';
-import { createXApiClient } from './ingestion/x-client.mts';
+import { createHederaMirrorClient } from './ingestion/live-fetchers.mts';
 import {
   bootstrapConfiguredLiveSources,
   createDurableIngestionRunner,
 } from './ingestion/worker-runner.mts';
+import { createXApiClient } from './ingestion/x-client.mts';
 import { createResearchModule } from './modules/research.mts';
 import { createTraderModule } from './modules/trader.mts';
 import { createTreasuryModule } from './modules/treasury.mts';
 import {
   PostgresDurableIngestionStore,
+  PostgresResearchPurchaseStore,
   PostgresTrustedSourceStore,
 } from './persistence/postgres-stores.mts';
 import { PostgresTraderDecisionStore } from './persistence/postgres-trader-store.mts';
+import { PostgresTreasuryStore } from './persistence/postgres-treasury-store.mts';
+import { createHederaMirrorX402Verifier } from './research/hedera-x402-verifier.mts';
+import { createRhizoHttpProvider } from './research/rhizo-inference.mts';
+import {
+  createResearchKeyRingFromConfig,
+  publishEligibleOffersForLiveEvents,
+} from './research/runtime-bootstrap.mts';
+import { ResearchX402Service } from './research/x402-service.mts';
+import { DirectXStore } from './trader/direct-x.mts';
 import { loadTradingRuntimeConfig } from './trader/runtime-config.mts';
 import { createTradingRuntime } from './trader/runtime.mts';
+import { createTopUpRunner } from './treasury/top-ups.mts';
 import { createKantoraWorker } from './worker.mts';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -31,25 +44,10 @@ async function start(): Promise<void> {
   const dbClient = createPgTransactionalClient(pool);
   const trustedSources = new PostgresTrustedSourceStore(dbClient);
   const ingestionStore = new PostgresDurableIngestionStore(dbClient);
+  const researchPurchaseStore = new PostgresResearchPurchaseStore(dbClient);
   const decisions = new PostgresTraderDecisionStore(dbClient);
-  const ownerAuth = createOwnerAuthResolver(config.ownerApiToken);
-  const traderKey = process.env.HEDERA_TRADER_PRIVATE_KEY;
-  const researchKey = process.env.KANTORA_RESEARCH_SIGNING_KEY_PKCS8;
-  const xToken = process.env.X_API_BEARER_TOKEN;
-  const xClient = xToken ? createXApiClient({ bearerToken: xToken }) : undefined;
-  let trading: Awaited<ReturnType<typeof createTradingRuntime>> | undefined;
-  if (config.tradingConfigPath && config.hederaManifest.accountsProvisioned && traderKey && researchKey) {
-    try {
-      trading = await createTradingRuntime({
-        settings: loadTradingRuntimeConfig(config.tradingConfigPath, config.hederaManifest),
-        db: dbClient, manifest: config.hederaManifest, events: ingestionStore, decisions,
-        traderPrivateKey: traderKey, researchPrivateKey: researchKey, paused: () => config.operatorPaused,
-        rhizoKey: process.env.RHIZO_API_KEY, benefitToken: process.env.KANTORA_BENEFIT_API_TOKEN,
-      });
-    } catch {
-      console.error(JSON.stringify({ event: 'trading_init_unavailable' }));
-    }
-  }
+  const direct = new DirectXStore(dbClient);
+  const paused = () => config.operatorPaused;
 
   try {
     const seeded = await bootstrapConfiguredLiveSources({
@@ -69,13 +67,117 @@ async function start(): Promise<void> {
     console.error(JSON.stringify({ event: 'ingestion_source_bootstrap_error', error: message }));
   }
 
+  const xClient =
+    config.xBearerToken === undefined
+      ? undefined
+      : createXApiClient({ bearerToken: config.xBearerToken });
+  const mirrorClient = createHederaMirrorClient({
+    baseUrl: config.hederaManifest.mirrorNodeUrl,
+  });
+
   const ingestionRunner = createDurableIngestionRunner({
     trustedSources,
     ingestionStore,
-    mirrorBaseUrl: config.hederaManifest.mirrorNodeUrl,
+    mirrorClient,
+    supportedPools: config.supportedHederaPools,
     fetchTimeoutMs: config.ingestionFetchTimeoutMs,
-    fetchXTimeline: xClient === undefined ? undefined : (userId, params) => xClient.fetchUserTimeline(userId, params),
+    ...(xClient === undefined
+      ? {}
+      : {
+          fetchXTimeline: (xUserId, params) => xClient.fetchUserTimeline(xUserId, params),
+        }),
   });
+
+  const keyRing = createResearchKeyRingFromConfig(config.research);
+  const rhizoProvider =
+    config.research.rhizoEndpointUrl !== undefined && config.research.rhizoModel !== undefined
+      ? createRhizoHttpProvider({
+          endpointUrl: config.research.rhizoEndpointUrl,
+          model: config.research.rhizoModel,
+          network: config.research.rhizoNetwork,
+          costAsset: config.research.rhizoCostAsset,
+          defaultCostBaseUnits: config.research.rhizoDefaultCostBaseUnits,
+          ...(config.research.rhizoApiKey === undefined
+            ? {}
+            : { apiKey: config.research.rhizoApiKey }),
+        })
+      : undefined;
+
+  const x402Service =
+    keyRing !== undefined && rhizoProvider !== undefined
+      ? new ResearchX402Service({
+          keyRing,
+          inferenceProvider: rhizoProvider,
+          paymentVerifier: createHederaMirrorX402Verifier({ mirrorClient }),
+          purchaseStore: researchPurchaseStore,
+        })
+      : undefined;
+
+  const researchRecipient = config.research.recipientAccountId;
+  const traderKey = process.env.HEDERA_TRADER_PRIVATE_KEY;
+  let trading: Awaited<ReturnType<typeof createTradingRuntime>> | undefined;
+  if (config.tradingConfigPath && config.hederaManifest.accountsProvisioned && traderKey && x402Service && keyRing) {
+    try {
+      trading = await createTradingRuntime({
+        settings: loadTradingRuntimeConfig(config.tradingConfigPath, config.hederaManifest, keyRing.issuerId),
+        db: dbClient, manifest: config.hederaManifest, events: ingestionStore, decisions,
+        traderPrivateKey: traderKey, x402: x402Service, keyRing, paused,
+        benefitToken: process.env.KANTORA_BENEFIT_API_TOKEN,
+      });
+    } catch {
+      console.error(JSON.stringify({ event: 'trading_init_unavailable' }));
+    }
+  }
+  const hcsTopic = process.env.KANTORA_HCS_TOPIC_ID;
+  const hcsPayer = process.env.KANTORA_HCS_PAYER_ID;
+  const hcsKey = process.env.KANTORA_HCS_PRIVATE_KEY;
+  const hcsFee = process.env.KANTORA_HCS_FEE_BASE_UNITS;
+  const hcs = hcsTopic && hcsPayer && hcsKey && hcsFee ? createHcsPublisher({
+    db: dbClient, topicId: hcsTopic, payer: hcsPayer, privateKey: hcsKey,
+    feeCapBaseUnits: hcsFee, mirrorUrl: config.hederaManifest.mirrorNodeUrl, paused,
+  }) : undefined;
+  const topUpReserve = process.env.KANTORA_TOPUP_RESERVE_ID;
+  const topUpCap = process.env.KANTORA_TOPUP_LIMIT_BASE_UNITS;
+  const topUpDaily = process.env.KANTORA_TOPUP_DAILY_BASE_UNITS;
+  const topUpFee = process.env.KANTORA_TOPUP_FEE_BASE_UNITS;
+  const treasuryAccount = config.hederaManifest.accounts.treasury.accountId;
+  const topUps = config.hederaManifest.accountsProvisioned && treasuryAccount !== null
+    && topUpReserve && topUpCap && topUpDaily && topUpFee ? createTopUpRunner({
+      db: dbClient, treasury: new PostgresTreasuryStore(dbClient), reserve: topUpReserve,
+      recipient: treasuryAccount, privateKey: process.env.KANTORA_TOPUP_RESERVE_PRIVATE_KEY,
+      feeBaseUnits: topUpFee, perTransferBaseUnits: topUpCap, dailyBaseUnits: topUpDaily,
+      mirrorUrl: config.hederaManifest.mirrorNodeUrl, paused,
+    }) : undefined;
+  const offerSync =
+    x402Service !== undefined && researchRecipient !== null
+      ? (now: Date) =>
+          publishEligibleOffersForLiveEvents({
+            ingestionStore,
+            x402Service,
+            recipientAccountId: researchRecipient,
+            paymentAsset: config.research.offerPaymentAsset,
+            network: `hedera-${config.hederaManifest.network}`,
+            priceBaseUnits: config.research.offerPriceBaseUnits,
+            validitySeconds: config.research.offerValiditySeconds,
+            offerTtlSeconds: config.research.offerTtlSeconds,
+            now,
+          })
+      : undefined;
+
+  if (offerSync !== undefined) {
+    try {
+      const initialOffers = await offerSync(new Date());
+      console.log(
+        JSON.stringify({
+          event: 'research_offers_hydrated',
+          ...initialOffers,
+        }),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'research_offer_hydration_failed';
+      console.error(JSON.stringify({ event: 'research_offer_hydration_error', error: message }));
+    }
+  }
 
   const worker = createKantoraWorker({
     pool,
@@ -83,9 +185,19 @@ async function start(): Promise<void> {
     pollIntervalMs: config.workerPollIntervalMs,
     operatorPaused: config.operatorPaused,
     modules: [
-      createResearchModule({ ingestionRunner }),
-      createTraderModule(decisions, trading),
-      createTreasuryModule(),
+      createResearchModule({
+        ingestionRunner,
+        ...(offerSync === undefined ? {} : { offerSync }),
+        researchStatus: {
+          signingConfigured: keyRing !== undefined,
+          rhizoConfigured: rhizoProvider !== undefined,
+          x402Ready: offerSync !== undefined,
+          xTimelineConfigured: xClient !== undefined,
+          supportedPoolsCount: config.supportedHederaPools.length,
+        },
+      }),
+      createTraderModule(decisions, trading, hcs),
+      createTreasuryModule(topUps),
     ],
   });
 
@@ -96,17 +208,22 @@ async function start(): Promise<void> {
     stagingUrl: config.publicStagingUrl,
     trustedSources,
     ingestionStore,
-    decisions,
+    decisions: {
+      listPublished: async () => [...await decisions.listPublished(), ...await direct.published()],
+      getPublished: async (id) => await decisions.getPublished(id) ?? (await direct.published(id)).at(0),
+      getEvidence: async (id) => await decisions.getEvidence(id) ?? await direct.evidence(id),
+    },
     sourceRoutes: createResearchHttpHandler({
       ingestionStore,
       trustedSources,
+      ...(x402Service === undefined ? {} : { x402Service }),
+      ...(keyRing === undefined ? {} : { keyRing }),
       liveSourcesOnly: true,
-      resolveAuthContext: ownerAuth,
+      resolveAuthContext: createOwnerAuthResolver(config.ownerApiToken),
+      protectedBuyer: config.hederaManifest.accounts.trader.accountId ?? undefined,
+      putDirectPolicy: (author, input) => direct.putPolicy(author, input, new Date()),
+      ...(topUps === undefined ? {} : { createTopUp: (input: unknown) => topUps.schedule(input) }),
     }),
-    ...(trading === undefined ? {} : { researchRoutes: createResearchHttpHandler({
-      ingestionStore, trustedSources, liveSourcesOnly: true, ownerOnlyPurchases: true,
-      resolveAuthContext: ownerAuth, x402Service: trading.x402, keyRing: trading.keyRing,
-    }) }),
     sourceStaleThresholdMs: config.sourceStaleThresholdMs,
   });
 
@@ -131,6 +248,8 @@ async function start(): Promise<void> {
       hederaNetwork: config.hederaManifest.network,
       chainId: config.hederaManifest.chainId,
       accountsProvisioned: config.hederaManifest.accountsProvisioned,
+      researchX402Ready: offerSync !== undefined,
+      xTimelineConfigured: xClient !== undefined,
     }),
   );
 
@@ -139,6 +258,8 @@ async function start(): Promise<void> {
     worker.stop();
     server.close(() => {
       trading?.close();
+      hcs?.close();
+      topUps?.close();
       void pool.end().finally(() => {
         process.exit(0);
       });

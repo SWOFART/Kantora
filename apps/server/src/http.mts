@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Pool } from 'pg';
 import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-manifest';
+import { TRADER_API_VERSION } from '../../../packages/contracts/src/event-decision-reads.mts';
 import { toEventReadProjection } from '../../../packages/contracts/src/events.mts';
 import { checkDatabaseHealth } from './db/pool.mts';
 import type { DurableIngestionStore } from './ingestion/event-store.mts';
@@ -48,7 +49,6 @@ export interface HttpServerOptions {
   ingestionStore?: DurableIngestionStore;
   decisions?: PublishedDecisionReader;
   sourceRoutes?: (request: Request) => Promise<Response>;
-  researchRoutes?: (request: Request) => Promise<Response>;
   sourceStaleThresholdMs?: number;
   nowMs?: () => number;
   version?: string;
@@ -66,6 +66,7 @@ function writeJson(res: ServerResponse, statusCode: number, body: unknown): void
 }
 
 function writeRead(res: ServerResponse, method: string, status: number, body: unknown): void {
+  res.setHeader('x-kantora-trader-version', TRADER_API_VERSION);
   if (method === 'HEAD') {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
     res.end();
@@ -77,9 +78,22 @@ function writeRead(res: ServerResponse, method: string, status: number, body: un
 const sourcePaths = new Set(['/sources', '/sources/links', '/sources/x', '/sources/wallet', '/sources/feed']);
 const maxSourceBodyBytes = 32_768;
 
+function isDelegatedResearchPath(pathname: string): boolean {
+  return (
+    sourcePaths.has(pathname) ||
+    pathname === '/research/offers' ||
+    pathname.startsWith('/research/offers/') ||
+    pathname === '/research/keys' ||
+    pathname.startsWith('/research/keys/') ||
+    pathname === '/research/signals' ||
+    /^\/sources\/x\/[^/]+\/purchase-policy$/.test(pathname) ||
+    pathname === '/treasury/top-ups'
+  );
+}
+
 async function sourceRequest(req: IncomingMessage, url: string, method: string): Promise<Request | undefined> {
   const headers = new Headers();
-  for (const name of ['authorization', 'content-type']) {
+  for (const name of ['authorization', 'content-type', 'idempotency-key']) {
     const value = req.headers[name];
     if (typeof value === 'string') {
       headers.set(name, value);
@@ -171,16 +185,14 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
     const rawUrl = req.url ?? '/';
     const pathname = (rawUrl.split('?')[0] ?? '/').replace(/\/+$/, '') || '/';
 
-    const connectedRoute = sourcePaths.has(pathname) ? options.sourceRoutes
-      : pathname.startsWith('/research/') ? options.researchRoutes : undefined;
-    if (connectedRoute !== undefined
+    if (options.sourceRoutes !== undefined && isDelegatedResearchPath(pathname)
       && (method === 'GET' || method === 'HEAD' || method === 'POST')) {
       const request = await sourceRequest(req, rawUrl, method);
       if (request === undefined) {
         writeJson(res, 413, { error: 'request_too_large' });
         return;
       }
-      const response = await connectedRoute(request);
+      const response = await options.sourceRoutes(request);
       res.writeHead(response.status, {
         ...Object.fromEntries(response.headers),
         'cache-control': 'no-store',

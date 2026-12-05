@@ -8,6 +8,7 @@ import type { X402PaymentProof } from '../../../../packages/contracts/src/resear
 import { normalizeHederaMirrorTxId, type HederaMirrorClient } from '../ingestion/live-fetchers.mts';
 import type { HederaMirrorTransaction } from '../ingestion/wallet-activity.mts';
 import type { PostgresTreasuryStore, TreasuryIntentKey } from '../persistence/postgres-treasury-store.mts';
+import type { SqlQueryExecutor } from '../persistence/postgres-stores.mts';
 import type { ResearchOrder, SwapIntent, SwapOutcome } from '../trader/paid-research-trader.mts';
 import { createReadOnlyRpc } from '../trader/live-quotes.mts';
 import type { TreasuryIntent } from '../treasury/reservations.mts';
@@ -45,7 +46,8 @@ type PaymentLookup =
   | { status: 'FAILED'; reason: 'RESEARCH_PAYMENT_FAILED' | 'RESEARCH_RESERVATION_REJECTED' | 'OPERATOR_PAUSED' }
   | { status: 'SETTLED'; proof: X402PaymentProof };
 
-type Submission = 'PENDING' | 'REJECTED' | 'PAUSED' | 'FAILED';
+type Decline = 'AUTHORIZATION_REVOKED' | 'PRECHECK_FAILED' | 'DEADLINE_EXPIRED';
+type Submission = 'PENDING' | 'REJECTED' | 'PAUSED' | 'FAILED' | Decline;
 
 function readMirrorUnits(value: number | string | undefined): bigint {
   if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value);
@@ -94,6 +96,7 @@ export function createHederaTraderGateway(deps: {
     deadline: number,
     make: () => Transaction,
     preflight?: () => Promise<boolean>,
+    authorize?: (tx: SqlQueryExecutor) => Promise<boolean>,
   ): Promise<Submission> {
     if (paused()) return 'PAUSED';
     const cap = intent.operation === 'RESEARCH_PURCHASE' ? BigInt(config.researchBudgetBaseUnits) : undefined;
@@ -107,16 +110,22 @@ export function createHederaTraderGateway(deps: {
     }
     if (stage.status !== 'STAGED') return 'PENDING';
     let signed: Transaction | undefined;
+    let decline: Decline | undefined;
     try {
       const preflightPassed = preflight === undefined || await preflight();
-      const permitted = await treasury.signWhileAllowed(intent, transactionId, paused, async () => {
-        if (!preflightPassed || now().getTime() >= deadline) return undefined;
+      const permitted = await treasury.signWhileAllowed(intent, transactionId, paused, async (executor) => {
+        if (!preflightPassed) return 'PRECHECK_FAILED' as const;
+        if (now().getTime() >= deadline) return 'DEADLINE_EXPIRED' as const;
+        if (authorize !== undefined && !await authorize(executor)) return 'AUTHORIZATION_REVOKED' as const;
         const tx = make().setTransactionId(TransactionId.fromString(transactionId))
           .setRegenerateTransactionId(false).setMaxTransactionFee(Hbar.fromTinybars(String(intent.expectedFee)));
         return tx.freezeWith(client).sign(key);
       });
       if (permitted.status === 'NOT_PENDING') return 'PENDING';
-      if (permitted.status === 'SIGNED') signed = permitted.signed;
+      if (permitted.status === 'SIGNED') {
+        if (typeof permitted.signed === 'string') decline = permitted.signed;
+        else signed = permitted.signed;
+      }
       if (permitted.status === 'PAUSED') {
         await treasury.reconcile(intent, { status: 'FAILED', transactionId, actualFee: 0n, settledAt: now() });
         return 'PAUSED';
@@ -126,7 +135,7 @@ export function createHederaTraderGateway(deps: {
     }
     if (signed === undefined || now().getTime() >= deadline) {
       await treasury.reconcile(intent, { status: 'FAILED', transactionId, actualFee: 0n, settledAt: now() });
-      return 'FAILED';
+      return decline ?? (now().getTime() >= deadline ? 'DEADLINE_EXPIRED' : 'FAILED');
     }
     try {
       await signed.execute(client);
@@ -207,6 +216,14 @@ export function createHederaTraderGateway(deps: {
 
   return {
     allocateTransactionId,
+    async paymentWasStaged(order: ResearchOrder): Promise<boolean> {
+      const state = await treasury.read(paymentKey(order));
+      return state !== undefined && state.status !== 'RESERVED';
+    },
+    async swapWasStaged(intent: SwapIntent): Promise<boolean> {
+      const state = await treasury.read(swapKey(intent));
+      return state !== undefined && state.status !== 'RESERVED';
+    },
     async pay(order: ResearchOrder): Promise<PaymentLookup> {
       const { offer } = order;
       if (offer.network !== NETWORK || order.buyer !== config.payer || offer.recipient !== config.researchRecipient
@@ -227,11 +244,10 @@ export function createHederaTraderGateway(deps: {
       });
       if (status === 'PAUSED') return { status: 'FAILED', reason: 'OPERATOR_PAUSED' };
       if (status === 'REJECTED') return { status: 'FAILED', reason: 'RESEARCH_RESERVATION_REJECTED' };
-      if (status === 'FAILED') return { status: 'FAILED', reason: 'RESEARCH_PAYMENT_FAILED' };
-      return verifyPayment(order);
+      return status === 'PENDING' ? verifyPayment(order) : { status: 'FAILED', reason: 'RESEARCH_PAYMENT_FAILED' };
     },
     lookupPayment: verifyPayment,
-    async swap(intent: SwapIntent, slotScope?: string, recheck?: () => Promise<boolean>): Promise<SwapOutcome> {
+    async swap(intent: SwapIntent, slotScope?: string, recheck?: (tx: SqlQueryExecutor) => Promise<boolean>): Promise<SwapOutcome> {
       const { route } = intent.quote;
       const swap = config.swap;
       if (route.network !== NETWORK || route.chainId !== 296 || route.poolId !== swap.poolAddress
@@ -239,9 +255,9 @@ export function createHederaTraderGateway(deps: {
         || intent.quote.fee.asset !== 'HBAR' || intent.quote.fee.amountBaseUnits !== swap.maxFeeBaseUnits) {
         return { status: 'FAILED', reason: 'SWAP_RESERVATION_REJECTED' };
       }
-      const deadline = Date.parse(intent.deadline);
-      if (!Number.isFinite(deadline) || Math.floor(deadline / 1000) * 1000 <= now().getTime()) {
-        return { status: 'FAILED', reason: 'SWAP_FAILED' };
+      const deadline = Math.floor(Date.parse(intent.deadline) / 1000) * 1000;
+      if (!Number.isFinite(deadline) || deadline <= now().getTime()) {
+        return { status: 'FAILED', reason: 'SWAP_DEADLINE_EXPIRED' };
       }
       const amount = BigInt(readPositiveBaseUnits(intent.quote.amountInBaseUnits, 'swap input'));
       const minOut = BigInt(readPositiveBaseUnits(intent.minimumOutBaseUnits, 'swap minimum output'));
@@ -260,10 +276,13 @@ export function createHederaTraderGateway(deps: {
         const raw = await rpc('eth_call', [{ to: swap.inputAddress, data }, 'latest']);
         if (typeof raw !== 'string') return false;
         const allowance: unknown = tokenAbi.decodeFunctionResult('allowance', raw)[0];
-        return typeof allowance === 'bigint' && allowance >= amount && (recheck === undefined || await recheck());
-      });
+        return typeof allowance === 'bigint' && allowance >= amount;
+      }, recheck);
       if (status === 'PAUSED') return { status: 'FAILED', reason: 'OPERATOR_PAUSED' };
       if (status === 'REJECTED') return { status: 'FAILED', reason: 'SWAP_RESERVATION_REJECTED' };
+      if (status === 'AUTHORIZATION_REVOKED') return { status: 'FAILED', reason: 'X_AUTHORIZATION_REVOKED' };
+      if (status === 'PRECHECK_FAILED') return { status: 'FAILED', reason: 'SWAP_PRECHECK_FAILED' };
+      if (status === 'DEADLINE_EXPIRED') return { status: 'FAILED', reason: 'SWAP_DEADLINE_EXPIRED' };
       if (status === 'FAILED') return { status: 'FAILED', reason: 'SWAP_FAILED' };
       return verifySwap(intent);
     },

@@ -5,13 +5,12 @@ import {
 import { createHederaTraderGateway } from '../hedera/trader-gateway.mts';
 import type { DurableIngestionStore } from '../ingestion/event-store.mts';
 import { createHederaMirrorClient } from '../ingestion/live-fetchers.mts';
-import { PostgresResearchPurchaseStore, type TransactionalSqlClient } from '../persistence/postgres-stores.mts';
+import type { TransactionalSqlClient } from '../persistence/postgres-stores.mts';
 import { PostgresTraderDecisionStore } from '../persistence/postgres-trader-store.mts';
 import { PostgresTreasuryStore } from '../persistence/postgres-treasury-store.mts';
-import { createHederaMirrorX402Verifier } from '../research/hedera-x402-verifier.mts';
-import { createRhizoHttpProvider } from '../research/rhizo-inference.mts';
-import { ResearchKeyRing } from '../research/signer.mts';
-import { ResearchX402Service } from '../research/x402-service.mts';
+import type { ResearchKeyRing } from '../research/signer.mts';
+import type { ResearchX402Service } from '../research/x402-service.mts';
+import { DirectXStore, runDirectXCycle } from './direct-x.mts';
 import { createLiveQuoteProvider } from './live-quotes.mts';
 import { runPaidResearchTrade, type PaidTraderAdapters, type ResearchOrder } from './paid-research-trader.mts';
 import type { parseTradingRuntimeConfig } from './runtime-config.mts';
@@ -59,17 +58,18 @@ export async function createTradingRuntime(args: {
   decisions: PostgresTraderDecisionStore;
   db: TransactionalSqlClient;
   traderPrivateKey: string;
-  researchPrivateKey: string;
-  rhizoKey?: string;
+  x402: ResearchX402Service;
+  keyRing: ResearchKeyRing;
   benefitToken?: string;
   paused: () => boolean;
   now?: () => Date;
   fetchImpl?: typeof fetch;
 }) {
-  const { settings, manifest, decisions, events, paused } = args;
+  const { settings, manifest, decisions, events, paused, x402, keyRing } = args;
   const fetchImpl = args.fetchImpl ?? globalThis.fetch;
   const now = args.now ?? (() => new Date());
   const treasury = new PostgresTreasuryStore(args.db);
+  const direct = new DirectXStore(args.db);
   const scope = { network: 'hedera-testnet', payer: settings.payer };
   const mirrorBase = manifest.mirrorNodeUrl.replace(/\/$/, '');
   const route = settings.quotes.market.saucerSwap;
@@ -92,15 +92,6 @@ export async function createTradingRuntime(args: {
     baseUrl: manifest.mirrorNodeUrl,
     fetchImpl: (input, init) => fetchImpl(input, { ...init, signal: AbortSignal.timeout(10_000), redirect: 'error' }),
   });
-  const keyRing = new ResearchKeyRing({
-    verificationKey: settings.verifyKey,
-    privateKeyPkcs8Base64: args.researchPrivateKey,
-  });
-  const x402 = new ResearchX402Service({
-    keyRing, inferenceProvider: createRhizoHttpProvider({ ...settings.rhizo, apiKey: args.rhizoKey, fetchImpl }),
-    paymentVerifier: createHederaMirrorX402Verifier({ mirrorClient: mirror }),
-    purchaseStore: new PostgresResearchPurchaseStore(args.db), now: () => now().toISOString(),
-  });
   const gateway = createHederaTraderGateway({
     config: {
       payer: settings.payer, payerEvmAddress: settings.payerEvmAddress, routerId: manifest.saucerSwap.routerId,
@@ -122,8 +113,9 @@ export async function createTradingRuntime(args: {
     if (payment.status !== 'SETTLED') return payment;
     const event = await events.getEventById(order.offer.eventId);
     if (event === undefined) return { status: 'UNKNOWN' } as const;
-    x402.retainOffer(order.offer, event);
-    const result = await x402.handlePurchaseRequest({ ...order, paymentProof: payment.proof }, { recoverVerifiedPayment: true });
+    const result = await x402.handlePurchaseRequest({ ...order, paymentProof: payment.proof }, {
+      verifiedRecovery: { offer: order.offer, event },
+    });
     return result.status === 200
       ? { status: 'PURCHASED', response: result.body } as const
       : { status: 'UNKNOWN' } as const;
@@ -132,16 +124,17 @@ export async function createTradingRuntime(args: {
   const adapters: PaidTraderAdapters = {
     dataSource: 'live', events, decisions, quotes, now,
     research: {
-      findOffer(event, topic) {
-        const offerId = `offer:live:${event.id}`;
-        return Promise.resolve(x402.getOffer(offerId) ?? x402.publishOffer({
-          offerId, event, topic, validitySeconds: settings.offerValiditySeconds, priceBaseUnits: settings.price,
-          paymentAsset: settings.paymentAsset, network: scope.network, recipient: settings.recipient,
-          expiresAt: new Date(now().getTime() + settings.offerValiditySeconds * 1000).toISOString(),
-        }));
+      findOffer(event) {
+        return Promise.resolve(x402.getOffer(`offer:${event.id}`));
       },
       purchase: async (order) => deliver(order, await gateway.pay(order)),
-      lookup: async (order) => deliver(order, await gateway.lookupPayment(order)),
+      async lookup(order) {
+        const observed = await gateway.lookupPayment(order);
+        if (observed.status !== 'UNKNOWN' || paused() || await gateway.paymentWasStaged(order)) {
+          return deliver(order, observed);
+        }
+        return deliver(order, await gateway.pay(order));
+      },
       resolveTrustedKey: keyRing.resolveVerificationKey,
     },
     swap: {
@@ -166,14 +159,15 @@ export async function createTradingRuntime(args: {
               outputAsset: settings.outputTokenId,
             }),
           }), 'benefit estimate');
+          const validUntil = readIsoUtcTimestamp(response.validUntil, 'estimate expiry');
           if (response.eventId !== signal.payload.eventId || response.outputAsset !== settings.outputTokenId
-            || response.minimumOutBaseUnits !== minimumOutBaseUnits
-            || Date.parse(readIsoUtcTimestamp(response.validUntil, 'estimate expiry')) <= now().getTime()) return undefined;
+            || response.minimumOutBaseUnits !== minimumOutBaseUnits || Date.parse(validUntil) <= now().getTime()) return undefined;
           return {
             grossBenefitBaseUnits: readDecimalBaseUnits(response.grossBenefitBaseUnits, 'gross benefit'),
             researchCostBaseUnits: readPositiveBaseUnits(response.researchCostBaseUnits, 'research cost'),
-            executionCostBaseUnits: readDecimalBaseUnits(response.executionCostBaseUnits, 'execution cost'),
+            executionCostBaseUnits: readPositiveBaseUnits(response.executionCostBaseUnits, 'execution cost'),
             evidence: readNonEmptyString(response.evidence, 'benefit evidence'),
+            validUntil,
           };
         } catch {
           return undefined;
@@ -181,11 +175,15 @@ export async function createTradingRuntime(args: {
       },
       allocateTransactionId: () => Promise.resolve(gateway.allocateTransactionId()),
       submit: (intent) => gateway.swap(intent),
-      lookup: gateway.lookupSwap,
+      async lookup(intent) {
+        const observed = await gateway.lookupSwap(intent);
+        if (observed.status !== 'UNKNOWN' || paused() || await gateway.swapWasStaged(intent)) return observed;
+        return gateway.swap(intent);
+      },
     },
   };
   return {
-    x402, keyRing, close: gateway.close,
+    close: gateway.close,
     async runCycle() {
       const queued = await decisions.listRunnableEvents('recover');
       const ready = paused() ? [] : await decisions.listRunnableEvents('evaluate');
@@ -193,12 +191,33 @@ export async function createTradingRuntime(args: {
       let errors = 0;
       for (const eventId of [...queued, ...ready]) {
         try {
-          const result = await runPaidResearchTrade({ ...settings.trade, eventId }, adapters);
+          const event = await events.getEventById(eventId);
+          const topic = event?.kind === 'wallet_swap' ? 'confirmed-wallet-swap' : 'official-announcement';
+          const result = await runPaidResearchTrade({
+            ...settings.trade, eventId, research: { ...settings.trade.research, topic },
+          }, adapters);
           if (result?.phase === 'COMPLETE') completed += 1;
         } catch {
           errors += 1;
         }
       }
+      await runDirectXCycle({
+        ...settings.trade, store: direct, quotes, market: settings.quotes.market,
+        amountInBaseUnits: settings.trade.requestedAmountBaseUnits,
+        inputTokenId: settings.inputTokenId, outputTokenId: settings.outputTokenId,
+        allocate: gateway.allocateTransactionId, paused, now,
+        capacity: async () => {
+          const { balance: available, perActionLimit } = await treasury.readCapacity(scope, settings.inputTokenId);
+          const liquidity = BigInt(settings.liquidityBaseUnits);
+          return [available, perActionLimit, liquidity].reduce((min, value) => value < min ? value : min);
+        },
+        submit: (intent, recheck) => gateway.swap(intent, undefined, recheck),
+        async lookup(intent, recheck) {
+          const observed = await gateway.lookupSwap(intent);
+          if (observed.status !== 'UNKNOWN' || paused() || await gateway.swapWasStaged(intent)) return observed;
+          return gateway.swap(intent, undefined, recheck);
+        },
+      });
       return { attempted: queued.length + ready.length, completed, errors };
     },
   };

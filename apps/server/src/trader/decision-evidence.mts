@@ -17,7 +17,7 @@ function quoteView(quote: TradeQuote): PublicDecisionQuote {
   };
 }
 
-const publicQuotes = (quotes: MarketQuotes) => ({
+export const publicQuotes = (quotes: MarketQuotes) => ({
   reference: quoteView(quotes.reference), saucerSwap: quoteView(quotes.saucerSwap),
 });
 

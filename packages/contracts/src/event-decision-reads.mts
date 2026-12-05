@@ -2,6 +2,8 @@ import type { SkippedMarketDecision } from './market-decision.mts';
 import type { SignedResearchSignal } from './signed-signals.mts';
 import type { X402PaymentReceipt } from './research-x402.mts';
 
+export const TRADER_API_VERSION = 'kantora.trader.v1';
+
 export type RecordDataSource = SkippedMarketDecision['dataSource'];
 
 export interface EventRead {

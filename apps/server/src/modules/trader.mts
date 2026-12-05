@@ -4,12 +4,14 @@ import type { PostgresTraderDecisionStore } from '../persistence/postgres-trader
 export function createTraderModule(
   store?: Pick<PostgresTraderDecisionStore, 'materializeLiveCandidates'>,
   runtime?: { runCycle(): Promise<{ attempted: number; completed: number; errors: number }> },
+  attestor?: { runCycle(): Promise<number> },
 ): RuntimeModule {
   return {
     name: 'trader',
     async tick(context: ModuleTickContext): Promise<ModuleStatus> {
       const newCandidates = await store?.materializeLiveCandidates() ?? 0;
       const trading = await runtime?.runCycle();
+      const attestationsConfirmed = await attestor?.runCycle();
       const result = await context.pool.query<{ count: string }>(
         "SELECT COUNT(*)::text AS count FROM trader_decisions WHERE data_source = 'live'",
       );
@@ -21,6 +23,7 @@ export function createTraderModule(
         details: {
           recordedDecisions,
           newCandidates,
+          attestationsConfirmed: attestationsConfirmed ?? 0,
           tradingConfigured: runtime !== undefined,
           ...(trading === undefined ? {} : {
             evaluated: trading.attempted, completed: trading.completed, tradingErrors: trading.errors,

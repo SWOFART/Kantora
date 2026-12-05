@@ -286,26 +286,40 @@ export class PostgresTreasuryStore {
     key: IntentKey,
     transactionId: string,
     runtimePaused: () => boolean,
-    sign: () => Promise<T>,
+    sign: (tx: SqlQueryExecutor) => Promise<T>,
   ): Promise<{ status: 'SIGNED'; signed: T } | { status: 'PAUSED' | 'NOT_PENDING' }> {
     return this.#db.withTransaction(async (tx) => {
       const paused = await lockFunding(tx, key);
       if (paused || runtimePaused()) return { status: 'PAUSED' };
       const row = await findReservation(tx, key);
       if (row.status !== 'pending' || row.tx_id !== transactionId) return { status: 'NOT_PENDING' };
-      return { status: 'SIGNED', signed: await sign() };
+      return { status: 'SIGNED', signed: await sign(tx) };
     });
   }
 
-  async reconcile(key: IntentKey, outcome: SettlementOutcome): Promise<TreasuryReservation> {
+  async reconcile(key: IntentKey, outcome: SettlementOutcome, credit?: Scope): Promise<TreasuryReservation> {
+    if (credit !== undefined && (key.operation !== 'TOP_UP' || outcome.status !== 'CONFIRMED'
+      || key.network !== credit.network || key.payer === credit.payer)) throw new TypeError('Invalid Treasury credit');
     return this.#db.withTransaction(async (tx) => {
-      await lockFunding(tx, key);
+      const locks = credit === undefined ? [key] : [key, credit].sort((a, b) => a.payer.localeCompare(b.payer));
+      for (const scope of locks) await lockFunding(tx, scope);
       const row = await findReservation(tx, key);
       const current = readReservation(row);
       const settled = reconcileReservation(current, outcome);
       if (settled === current || (settled.status !== 'CONFIRMED' && settled.status !== 'FAILED')) return settled;
 
       const principal = settled.status === 'CONFIRMED' ? settled.actualAmount : 0n;
+      if (credit !== undefined) {
+        if (settled.intent.payee !== credit.payer || settled.status !== 'CONFIRMED' || principal !== settled.intent.amount) {
+          throw new TypeError('Treasury credit does not match the confirmed top-up');
+        }
+        const { rows } = await tx.query(
+          `UPDATE treasury_asset_budgets SET confirmed_balance = confirmed_balance + $4::numeric
+           WHERE network = $1 AND payer = $2 AND asset = $3 RETURNING asset`,
+          [...scopeParams(credit), settled.intent.asset, String(principal)],
+        );
+        if (rows.length === 0) throw new Error('Treasury credit budget is unavailable');
+      }
       const debits = new Map([[settled.intent.asset, principal]]);
       const feeAsset = settled.intent.feeAsset;
       debits.set(feeAsset, (debits.get(feeAsset) ?? 0n) + settled.actualFee);

@@ -158,22 +158,13 @@ export class ResearchX402Service {
     return this.#offers.get(offerId)?.offer;
   }
 
-  retainOffer(offerInput: ResearchSignalOffer, eventInput: KantoraEvent): void {
-    const event = parseKantoraEvent(eventInput);
-    const offer = parseResearchSignalOffer(offerInput);
-    if (offer.eventId !== event.id || offer.dataSource !== event.dataSource || offer.issuerId !== this.#keyRing.issuerId) {
-      throw new TypeError('Stored research offer does not match the event or issuer');
-    }
-    this.#offers.set(offer.offerId, { offer, event });
-  }
-
   listOffers(): readonly ResearchSignalOffer[] {
     return Array.from(this.#offers.values(), (entry) => entry.offer);
   }
 
   async handlePurchaseRequest(
     request: ResearchSignalPurchaseRequest,
-    options: { recoverVerifiedPayment?: boolean } = {},
+    options: { verifiedRecovery?: { offer: ResearchSignalOffer; event: KantoraEvent } } = {},
   ): Promise<ResearchPurchaseHttpResult> {
     let offerId: string;
     let buyer: string;
@@ -254,7 +245,7 @@ export class ResearchX402Service {
       };
     }
 
-    const storedOffer = this.#offers.get(offerId);
+    const storedOffer = options.verifiedRecovery ?? this.#offers.get(offerId);
     if (storedOffer === undefined) {
       return {
         status: 404,
@@ -264,8 +255,12 @@ export class ResearchX402Service {
     }
 
     const nowIso = readIsoUtcTimestamp(this.#now(), 'now');
+    if (storedOffer.offer.offerId !== offerId || storedOffer.event.id !== storedOffer.offer.eventId
+      || storedOffer.event.dataSource !== storedOffer.offer.dataSource || storedOffer.offer.issuerId !== this.#keyRing.issuerId) {
+      return { status: 400, code: 'INVALID_REQUEST', message: 'Stored offer does not match the event or issuer' };
+    }
     if (Date.parse(nowIso) >= Date.parse(storedOffer.offer.expiresAt)
-      && !(options.recoverVerifiedPayment === true && request.paymentProof !== undefined)) {
+      && !(options.verifiedRecovery !== undefined && request.paymentProof !== undefined)) {
       return {
         status: 410,
         code: 'OFFER_EXPIRED',
