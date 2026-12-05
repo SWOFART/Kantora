@@ -33,6 +33,12 @@ export interface ServerConfig {
   ownerApiToken?: string;
   manifestPath: string;
   hederaManifest: HederaDeploymentManifest;
+  agentIdentitiesPath: string;
+  ensSepoliaRpcUrl: string;
+  ensRootDomainOverride?: string;
+  hcsTopicId: string | null;
+  hcs14TopicId: string | null;
+  hcs14SequenceNumber: string | null;
   research: ResearchRuntimeConfig;
   tradingConfigPath?: string;
 }
@@ -109,6 +115,15 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     process.env.HEDERA_MANIFEST_PATH?.trim() || 'deployments/hedera-testnet.manifest.json';
   const manifestPath = resolve(repoRoot, manifestRel);
   const hederaManifest = loadManifestFromPath(manifestPath);
+  const agentIdentitiesRel =
+    process.env.AGENT_IDENTITIES_PATH?.trim() || 'deployments/agent-identities.json';
+  const agentIdentitiesPath = resolve(repoRoot, agentIdentitiesRel);
+  const ensSepoliaRpcUrl =
+    readOptionalEnv('ENS_SEPOLIA_RPC_URL') ?? 'https://ethereum-sepolia-rpc.publicnode.com';
+  const ensRootDomainOverride = readOptionalEnv('ENS_ROOT_DOMAIN');
+  const hcsTopicId = readOptionalEnv('KANTORA_HCS_TOPIC_ID') ?? null;
+  const hcs14TopicId = readOptionalEnv('KANTORA_HCS14_TOPIC_ID') ?? null;
+  const hcs14SequenceNumber = readOptionalEnv('KANTORA_HCS14_SEQUENCE') ?? null;
 
   const rotatedKeysRaw = readOptionalEnv('RESEARCH_ROTATED_KEYS_JSON');
   const rhizoHederaAccountId = readOptionalEnv('RHIZO_HEDERA_ACCOUNT_ID');
@@ -203,6 +218,12 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     ...(ownerApiToken === undefined ? {} : { ownerApiToken }),
     manifestPath,
     hederaManifest,
+    agentIdentitiesPath,
+    ensSepoliaRpcUrl,
+    ...(ensRootDomainOverride === undefined ? {} : { ensRootDomainOverride }),
+    hcsTopicId,
+    hcs14TopicId,
+    hcs14SequenceNumber,
     tradingConfigPath: tradingPath === undefined ? undefined : resolve(repoRoot, tradingPath),
     research,
   };

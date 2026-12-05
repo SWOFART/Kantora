@@ -9,7 +9,10 @@
     "test": "node --test test/*.test.mjs",
     "hedera:verify": "node src/hedera/verify-deployment.mts",
     "hedera:market-probe": "node src/hedera/probe-saucerswap.mts",
-    "hedera:provision": "node src/hedera/provision-accounts.mts"
+    "hedera:provision": "node src/hedera/provision-accounts.mts",
+    "hedera:create-topics": "node src/hedera/create-hcs-topics.mts",
+    "identity:resolve": "node src/identity/resolve-agent.mts",
+    "ens:publish": "node src/identity/publish-ens-subnames.mts"
   },
   "dependencies": {
     "@hiero-ledger/sdk": "^2.68.0",

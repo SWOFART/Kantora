@@ -9,7 +9,10 @@
     "start:server": "pnpm --filter @kantora/server start",
     "hedera:verify": "pnpm --filter @kantora/server hedera:verify",
     "hedera:market-probe": "pnpm --filter @kantora/server hedera:market-probe",
-    "hedera:provision": "pnpm --filter @kantora/server hedera:provision"
+    "hedera:provision": "pnpm --filter @kantora/server hedera:provision",
+    "hedera:create-topics": "pnpm --filter @kantora/server hedera:create-topics",
+    "identity:resolve": "pnpm --filter @kantora/server identity:resolve",
+    "ens:publish": "pnpm --filter @kantora/server ens:publish"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

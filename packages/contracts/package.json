@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./agent-identity": "./src/agent-identity.mts",
     "./hedera-market-deployment": "./src/hedera-market-deployment.mts",
     "./deployment-manifest": "./src/deployment-manifest.mts",
     "./event-decision-reads": "./src/event-decision-reads.mts",

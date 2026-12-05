@@ -1,0 +1,170 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  AccountId,
+  Client,
+  PrivateKey,
+  TopicCreateTransaction,
+  TopicMessageSubmitTransaction,
+} from '@hiero-ledger/sdk';
+import {
+  parseAgentIdentityDirectory,
+  type AgentIdentityDirectoryConfig,
+} from '@kantora/contracts/agent-identity';
+import { loadManifestFromPath } from '../config.mts';
+import { createAgentDirectory } from '../identity/agent-directory.mts';
+
+const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(CURRENT_DIR, '..', '..', '..', '..');
+
+function parseOperatorKey(raw: string): PrivateKey {
+  const trimmed = raw.trim();
+  if (/^302[ce]/i.test(trimmed)) {
+    return PrivateKey.fromStringDer(trimmed);
+  }
+  if (/^(0x)?[0-9a-f]{64}$/i.test(trimmed)) {
+    return PrivateKey.fromStringECDSA(trimmed.replace(/^0x/i, ''));
+  }
+  return PrivateKey.fromStringED25519(trimmed);
+}
+
+async function main(): Promise<void> {
+  const dryRun = process.argv.includes('--dry-run');
+  const identitiesPath = resolve(REPO_ROOT, 'deployments/agent-identities.json');
+  const manifestPath = resolve(REPO_ROOT, 'deployments/hedera-testnet.manifest.json');
+  const stagingUrl = process.env.PUBLIC_STAGING_URL?.trim() || 'https://kantora.ikodo.dev';
+  const rootDomain = process.env.ENS_ROOT_DOMAIN?.trim() || undefined;
+
+  const directoryConfig = parseAgentIdentityDirectory(
+    JSON.parse(readFileSync(identitiesPath, 'utf8')) as unknown,
+  );
+  const manifest = loadManifestFromPath(manifestPath);
+  const directory = createAgentDirectory({
+    directory: directoryConfig,
+    manifest,
+    stagingUrl,
+    ...(rootDomain === undefined ? {} : { rootDomainOverride: rootDomain }),
+  });
+
+  const hcs14Profile = {
+    p: 'hcs-14',
+    op: 'register',
+    registry: directoryConfig.hcs14Registry,
+    network: `hedera:${manifest.network}`,
+    rootDomain: directory.rootDomain,
+    stagingUrl,
+    agents: directory.listActive().map((agent) => ({
+      ensName: agent.ensName,
+      role: agent.role,
+      uaid: agent.hcs14.uaid,
+      capabilities: agent.capabilities,
+      endpoint: agent.endpoints.baseUrl,
+      hederaAccountId: agent.bindings.accountId,
+    })),
+    publishedAt: new Date().toISOString(),
+  };
+
+  if (dryRun) {
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          mode: 'dry-run',
+          plannedTopics: [
+            { purpose: 'decision-attestations (#12)', memo: 'kantora:testnet:decision-audit:v1' },
+            { purpose: 'hcs14-agent-identity (#13)', memo: 'kantora:testnet:hcs14-identity:v1' },
+          ],
+          hcs14RegistrationPayload: hcs14Profile,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  const operatorIdRaw = process.env.HEDERA_OPERATOR_ID?.trim();
+  const operatorKeyRaw = process.env.HEDERA_OPERATOR_KEY?.trim();
+  if (!operatorIdRaw || !operatorKeyRaw) {
+    throw new Error(
+      'Missing HEDERA_OPERATOR_ID or HEDERA_OPERATOR_KEY. Provide funded Hedera testnet operator credentials or pass --dry-run.',
+    );
+  }
+
+  const operatorId = AccountId.fromString(operatorIdRaw);
+  const operatorKey = parseOperatorKey(operatorKeyRaw);
+  const client = Client.forTestnet().setOperator(operatorId, operatorKey);
+
+  try {
+    const decisionTopicTx = await new TopicCreateTransaction()
+      .setTopicMemo('kantora:testnet:decision-audit:v1')
+      .setSubmitKey(operatorKey.publicKey)
+      .execute(client);
+    const decisionReceipt = await decisionTopicTx.getReceipt(client);
+    const decisionTopicId = decisionReceipt.topicId?.toString();
+    if (!decisionTopicId) {
+      throw new Error('Failed to create decision audit HCS topic');
+    }
+
+    const identityTopicTx = await new TopicCreateTransaction()
+      .setTopicMemo('kantora:testnet:hcs14-identity:v1')
+      .setSubmitKey(operatorKey.publicKey)
+      .execute(client);
+    const identityReceipt = await identityTopicTx.getReceipt(client);
+    const identityTopicId = identityReceipt.topicId?.toString();
+    if (!identityTopicId) {
+      throw new Error('Failed to create HCS-14 identity topic');
+    }
+
+    const submitTx = await new TopicMessageSubmitTransaction()
+      .setTopicId(identityTopicId)
+      .setMessage(JSON.stringify(hcs14Profile))
+      .execute(client);
+    const submitReceipt = await submitTx.getReceipt(client);
+    const sequenceNumber = submitReceipt.topicSequenceNumber?.toString() ?? '1';
+
+    const updated: AgentIdentityDirectoryConfig = {
+      ...directoryConfig,
+      agents: directoryConfig.agents.map((entry) =>
+        entry.subnameLabel === 'expired'
+          ? entry
+          : {
+              ...entry,
+              hcs14TopicId: identityTopicId,
+              hcs14SequenceNumber: sequenceNumber,
+            },
+      ),
+    };
+    writeFileSync(identitiesPath, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
+
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          network: 'hedera-testnet',
+          decisionAuditTopicId: decisionTopicId,
+          hcs14TopicId: identityTopicId,
+          hcs14SequenceNumber: sequenceNumber,
+          updatedIdentitiesFile: 'deployments/agent-identities.json',
+          envHints: {
+            KANTORA_HCS_TOPIC_ID: decisionTopicId,
+            KANTORA_HCS_PAYER_ID: operatorIdRaw,
+            KANTORA_HCS14_TOPIC_ID: identityTopicId,
+            KANTORA_HCS14_SEQUENCE: sequenceNumber,
+          },
+        },
+        null,
+        2,
+      ),
+    );
+  } finally {
+    client.close();
+  }
+}
+
+main().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(JSON.stringify({ ok: false, error: message }));
+  process.exitCode = 1;
+});
