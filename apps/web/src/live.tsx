@@ -9,9 +9,10 @@ import './photo-preview.css'
 import './tune-preview.css'
 
 const previewParams = new URLSearchParams(location.search)
-const previewMode = previewParams.get('view')
-const tunedPreview = previewParams.get('tune') === '1'
-const shaderSetting = previewParams.get('shader')
+const defaultView = !previewParams.has('view') && previewParams.get('tune') !== '1'
+const previewMode = defaultView ? 'grid' : previewParams.get('view')
+const tunedPreview = defaultView || previewParams.get('tune') === '1'
+const shaderSetting = defaultView ? 'dither' : previewParams.get('shader')
 const gridPreview = previewMode === 'grid'
 const photoPreview = previewMode === 'photo'
 const shaderPreview = previewMode === 'shaders'
@@ -35,10 +36,10 @@ const referenceLayout = previewMode === 'clipo' || previewMode === 'heron' || pr
 if (gridPreview) document.documentElement.dataset.experiment = 'grid'
 if (photoPreview) document.documentElement.dataset.experiment = 'photo'
 if (tunedPreview) {
-  const nav = previewParams.get('nav')
+  const nav = defaultView ? 'boxed' : previewParams.get('nav')
   document.documentElement.dataset.tune = '1'
   document.documentElement.dataset.nav = nav === 'boxed' || nav === 'minimal' ? nav : 'underline'
-  document.documentElement.dataset.tone = previewParams.get('tone') === 'dark' ? 'dark' : 'light'
+  document.documentElement.dataset.tone = defaultView || previewParams.get('tone') === 'dark' ? 'dark' : 'light'
 }
 
 
@@ -397,7 +398,7 @@ function App() {
       {(group || detail) && <a className="back" href={group ? '#/watch' : '#/activity'}><ArrowLeft size={15}/>{group ? 'Watch' : 'Activity'}</a>}
       {gridPreview && watchHome && !tunedPreview && <Suspense fallback={null}><GridAtmosphere/></Suspense>}
       {tunedPreview && watchHome && shaderSetting && shaderSetting !== 'off' &&
-        <Suspense fallback={null}><TuneAtmosphere/></Suspense>}
+        <Suspense fallback={null}><TuneAtmosphere defaultView={defaultView}/></Suspense>}
       {!missingGridPage && !shaderHome && !labHome && !(referenceLayout && watchHome) && <h1>{title}</h1>}
       <div className="content" key={route + '/' + (id ?? '')}>
         {labHome ? <Suspense fallback={<WaitProgress label="Loading lab…"/>}><ComponentLab/></Suspense>

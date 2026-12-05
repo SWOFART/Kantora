@@ -58,8 +58,8 @@ function shaderProps(shader: ShaderId, tone: Tone): ShaderBackgroundProps {
   }
 }
 
-export function TuneAtmosphere() {
-  const {shader, tone} = currentParams()
+export function TuneAtmosphere({defaultView = false}: {defaultView?: boolean}) {
+  const {shader, tone} = defaultView ? {shader: 'dither', tone: 'dark'} as const : currentParams()
   const [webGL] = useState(canRenderWebGL)
   return <div className="shader-lab tune-atmosphere" data-tone={tone} data-shader={shader} aria-hidden="true">
     <div className="shader-lab-atmosphere">
