@@ -309,6 +309,70 @@ export function classifyHederaMirrorTransaction(
     }) as WalletTransferEvent;
   }
 
+  // Native HBAR transfer with a non-system counterparty (ignores pure network-fee transactions).
+  const hbarTransfers = tx.transfers ?? [];
+  if (nonZeroFlows.length === 0 && hbarTransfers.length > 0) {
+    let walletHbarDelta = 0n;
+    for (const entry of hbarTransfers) {
+      if (normalizeChainAddress(entry.account) === observedWallet) {
+        walletHbarDelta += BigInt(entry.amount);
+      }
+    }
+    if (walletHbarDelta !== 0n) {
+      const counterpartyEntry = hbarTransfers.find((entry) => {
+        const account = normalizeChainAddress(entry.account);
+        if (account === observedWallet) {
+          return false;
+        }
+        const match = /^0\.0\.(\d+)$/.exec(account);
+        if (match !== null && Number(match[1]) <= 1000) {
+          return false;
+        }
+        const amt = BigInt(entry.amount);
+        return walletHbarDelta > 0n ? amt < 0n : amt > 0n;
+      });
+      if (counterpartyEntry !== undefined) {
+        const counterparty = normalizeChainAddress(counterpartyEntry.account);
+        const fromAddress = walletHbarDelta > 0n ? counterparty : observedWallet;
+        const toAddress = walletHbarDelta > 0n ? observedWallet : counterparty;
+        const amountBaseUnits = (walletHbarDelta > 0n ? walletHbarDelta : -walletHbarDelta).toString();
+        return parseKantoraEvent({
+          id: `evt:hedera:${dataSource}:${tx.transaction_id}:0`,
+          dataSource,
+          sourceId,
+          deduplicationKey: buildOnchainDeduplicationKey(network, tx.transaction_id, 0),
+          kind: 'wallet_transfer',
+          validationOutcome: 'ordinary_transfer',
+          asset: {
+            symbol: 'HBAR',
+            network,
+            decimals: 8,
+          },
+          publishedAt,
+          observedAt,
+          summary: 'Confirmed ordinary HBAR transfer without a supported DEX pool swap.',
+          evidence: {
+            kind: 'onchain_transfer',
+            url: txUrl,
+            network,
+            txId: tx.transaction_id,
+            logIndex: 0,
+            fromAddress,
+            toAddress,
+            observedWalletAddress: observedWallet,
+            asset: {
+              symbol: 'HBAR',
+              network,
+              decimals: 8,
+            },
+            amountBaseUnits,
+            finality: 'confirmed',
+          },
+        }) as WalletTransferEvent;
+      }
+    }
+  }
+
   return null;
 }
 

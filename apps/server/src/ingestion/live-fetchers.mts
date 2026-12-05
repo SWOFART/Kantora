@@ -191,17 +191,17 @@ export function createHederaMirrorClient(options: {
       params: { sinceConsensusTimestamp?: string | null; limit?: number } = {},
     ): Promise<readonly HederaMirrorTransaction[]> {
       const cleanAccount = readWalletOrTokenAddress(accountId, 'accountId');
-      const query = new URLSearchParams({
-        'account.id': cleanAccount,
-        order: 'asc',
-        limit: String(params.limit ?? 25),
-      });
-      if (
+      const hasCursor =
         params.sinceConsensusTimestamp !== undefined &&
         params.sinceConsensusTimestamp !== null &&
-        params.sinceConsensusTimestamp.length > 0
-      ) {
-        query.set('timestamp', `gt:${params.sinceConsensusTimestamp}`);
+        params.sinceConsensusTimestamp.length > 0;
+      const query = new URLSearchParams({
+        'account.id': cleanAccount,
+        order: hasCursor ? 'asc' : 'desc',
+        limit: String(params.limit ?? 25),
+      });
+      if (hasCursor) {
+        query.set('timestamp', `gt:${params.sinceConsensusTimestamp ?? ''}`);
       }
 
       const response = await fetchImpl(`${baseUrl}/api/v1/transactions?${query.toString()}`, {
@@ -212,7 +212,10 @@ export function createHederaMirrorClient(options: {
         throw new Error(`Hedera Mirror Node HTTP ${String(response.status)}`);
       }
       const body = (await response.json()) as { transactions?: HederaMirrorTransaction[] };
-      return Array.isArray(body.transactions) ? body.transactions : [];
+      if (!Array.isArray(body.transactions)) {
+        return [];
+      }
+      return hasCursor ? body.transactions : [...body.transactions].reverse();
     },
 
     async fetchTransactionById(txId: string): Promise<HederaMirrorTransaction | null> {

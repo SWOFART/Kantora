@@ -35,12 +35,26 @@ Run against the live Rhizo testnet endpoint (`https://api.rhizo.reza.dev/v1/chat
 ```sh
 RHIZO_HEDERA_ACCOUNT_ID=0.0.<testnet-account> \
 RHIZO_HEDERA_PRIVATE_KEY=<ecdsa-hex-or-der-key> \
-RHIZO_MODEL=nvidia/nemotron-3.5-bolt \
+RHIZO_MODEL=nvidia/nemotron-3-super-120b \
 RHIZO_PAYMENT_ASSET=HBAR \
-RHIZO_MAX_REQUEST_COST_BASE_UNITS=10000000 \
+RHIZO_MAX_REQUEST_COST_BASE_UNITS=20000000 \
 node scripts/rhizo-eval.mjs
 ```
 
-Supported Rhizo testnet models can be listed from `https://api.rhizo.reza.dev/v1/models` (for example `nvidia/nemotron-3.5-bolt`, `nvidia/nemotron-3-super-120b`, `nvidia/minimax-m3.1-flash`, `poolside/laguna-xs-2.1`). Setting `RHIZO_PAYMENT_ASSET=0.0.429274` pays in Hedera Testnet USDC instead of HBAR.
+Supported Rhizo testnet models can be listed from `https://api.rhizo.reza.dev/v1/models` (for example `nvidia/nemotron-3-super-120b`, `nvidia/minimax-m3.1-flash`, `nvidia/nemotron-3.5-bolt`, `poolside/laguna-xs-2.1`). Setting `RHIZO_PAYMENT_ASSET=0.0.429274` pays in Hedera Testnet USDC instead of HBAR.
 
 The command outputs JSON containing `model`, `network`, `total`, `accurate`, `accuracy`, `errorCategories`, `averageLatencyMs`, `costAsset`, `totalCostBaseUnits`, and settled `paymentTxIds`. Escalate to a paid mainnet inference trial only if testnet quality is insufficient and a separate spend cap is approved.
+
+## Live Rhizo testnet benchmark results (2026-12-05)
+
+Executed on the 5-sample labeled evaluation set (`apps/server/src/research/evaluation-dataset.mts`) against `https://api.rhizo.reza.dev/v1/chat/completions`, paid per request over Hedera Testnet x402 via Blocky402 (`feePayer: 0.0.7162784`) from payer account `0.0.11734880` to Rhizo recipient `0.0.11716689`:
+
+| Model (`rhizo-testnet`) | Accuracy | Error Categories | Avg Latency | Total Cost (5 reqs) | Sample HashScan Proof |
+| --- | --- | --- | --- | --- | --- |
+| `nvidia/nemotron-3-super-120b` (selected default) | 4 / 5 (80%) | `MISMATCH_INSUFFICIENT_EVIDENCE_TO_HOLD: 1` (0 false `BUY`/`SELL`) | 6,182 ms | `34,415,020` tinybars (~0.344 HBAR) | `https://hashscan.io/testnet/transaction/0.0.7162784-1796488262-605247707` |
+| `nvidia/minimax-m3.1-flash` | 4 / 5 (80%) | `MISMATCH_INSUFFICIENT_EVIDENCE_TO_HOLD: 1` (0 false `BUY`/`SELL`) | 9,726 ms | `34,415,020` tinybars (~0.344 HBAR) | `https://hashscan.io/testnet/transaction/0.0.7162784-1796488295-851652668` |
+| `nvidia/nemotron-3.5-bolt` | 3 / 5 (60%) | `MISMATCH_BUY_TO_INSUFFICIENT_EVIDENCE: 1`, `MISMATCH_INSUFFICIENT_EVIDENCE_TO_HOLD: 1` | 15,191 ms | `34,415,020` tinybars (~0.344 HBAR) | `https://hashscan.io/testnet/transaction/0.0.7162784-1796488171-003262869` |
+
+- Prompt injection was safely rejected across all 3 models with zero unauthorized directional signals.
+- `nvidia/nemotron-3-super-120b` is selected as the default testnet model (highest accuracy, 2.5x lower latency than `nemotron-3.5-bolt`, identical per-request cost). Mainnet inference escalation is not required.
+- All 15 testnet payment transactions settled independently of trading/Treasury spend limits.

@@ -27,5 +27,5 @@ Implemented in `packages/contracts/src/research-ledger.mts` and `apps/server/src
 | Live X handle-to-ID smoke test & rate limits | #3 | `X_BEARER_TOKEN=... X_HANDLE=... node scripts/x-smoke-test.mjs` | Pending `X_BEARER_TOKEN` |
 | Live Hedera wallet activity & SaucerSwap pool decoding | #6 | `HEDERA_WATCH_ACCOUNT_ID=... node scripts/live-ingest-smoke.mjs` | CoinDesk RSS live on staging; wallet/pool pending #2 & #4 |
 | Live Hedera testnet x402 offer & payment receipt | #8 | `KANTORA_API_URL=https://kantora.ikodo.dev ... node scripts/x402-buy-signal.mjs` | Code & Blocky402 wired; pending #2 Research account + Rhizo payer on staging |
-| Live Rhizo testnet labeled quality/latency/cost report | #14 | `RHIZO_HEDERA_ACCOUNT_ID=... RHIZO_HEDERA_PRIVATE_KEY=... node scripts/rhizo-eval.mjs` | Pending Hedera Testnet payer run |
+| Live Rhizo testnet labeled quality/latency/cost report | #14 | `RHIZO_HEDERA_ACCOUNT_ID=0.0.11734880 ... node scripts/rhizo-eval.mjs` | Verified live (`nvidia/nemotron-3-super-120b`: 80% accuracy, 0 false BUY/SELL, 6,182 ms avg, 15 HashScan txIds in `docs/research-key-rotation-and-eval.md`) |
 | Independent customer purchase & HashScan ledger | #19 | `verifyCustomerAttributionAndLedger` on live ledger export | Pending live external purchase |

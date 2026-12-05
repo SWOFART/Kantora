@@ -31,7 +31,7 @@ import { toHederaCaip2Network, toHederaX402Asset } from './blocky402-facilitator
 import { parseHederaPrivateKey } from './x402-buyer-client.mts';
 
 export const DEFAULT_RHIZO_ENDPOINT_URL = 'https://api.rhizo.reza.dev/v1/chat/completions';
-export const DEFAULT_RHIZO_MODEL = 'nvidia/nemotron-3.5-bolt';
+export const DEFAULT_RHIZO_MODEL = 'nvidia/nemotron-3-super-120b';
 export const DEFAULT_RHIZO_TIMEOUT_MS = 120_000;
 
 export interface RhizoInputEnvelope {

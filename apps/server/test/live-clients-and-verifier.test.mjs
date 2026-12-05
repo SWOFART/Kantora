@@ -398,3 +398,90 @@ test('CoinDesk RSS poller sends User-Agent, honors ETag 304 Not Modified, and ba
   assert.equal(recovered.ok, true);
   assert.equal(callCount, 4);
 });
+
+test('Hedera Mirror Node client polls initial history with order=desc reversed and classifies native HBAR transfers as ordinary_transfer', async () => {
+  const store = new InMemoryDurableIngestionStore();
+  const seenUrls = [];
+  const mirrorClient = createHederaMirrorClient({
+    baseUrl: 'https://testnet.mirrornode.hedera.com',
+    fetchImpl: (url) => {
+      seenUrls.push(String(url));
+      if (seenUrls.length === 1) {
+        // Mirror Node returns newest-first for order=desc; poller must reverse and advance cursor to newest.
+        return Promise.resolve(
+          new globalThis.Response(
+            JSON.stringify({
+              transactions: [
+                {
+                  transaction_id: '0.0.7162784-1796488318-571362032',
+                  consensus_timestamp: '1796488346.516702922',
+                  result: 'SUCCESS',
+                  transfers: [
+                    { account: '0.0.11734880', amount: -6883004 },
+                    { account: '0.0.11716689', amount: 6883004 },
+                    { account: '0.0.98', amount: 100000 },
+                  ],
+                },
+                {
+                  transaction_id: '0.0.11734880-1796488000-000000001',
+                  consensus_timestamp: '1796488005.000000001',
+                  result: 'SUCCESS',
+                  // Fee-only transaction (only system accounts <= 0.0.1000 receive HBAR) must not emit noise.
+                  transfers: [
+                    { account: '0.0.11734880', amount: -100000 },
+                    { account: '0.0.98', amount: 80000 },
+                    { account: '0.0.3', amount: 20000 },
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new globalThis.Response(JSON.stringify({ transactions: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    },
+  });
+
+  const source = {
+    id: 'src:wallet:live:hedera-testnet:0.0.11734880',
+    dataSource: 'live',
+    kind: 'wallet',
+    network: 'hedera-testnet',
+    address: '0.0.11734880',
+    createdAt: '2026-12-05T09:00:00Z',
+    updatedAt: '2026-12-05T09:00:00Z',
+  };
+
+  const first = await pollHederaWalletSource({
+    source,
+    store,
+    mirrorClient,
+    supportedPools: [],
+    observedAt: '2026-12-05T16:35:00Z',
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.persisted?.inserted.length, 1);
+  assert.equal(first.persisted?.inserted[0]?.kind, 'wallet_transfer');
+  assert.equal(first.persisted?.inserted[0]?.validationOutcome, 'ordinary_transfer');
+  assert.equal(first.persisted?.inserted[0]?.asset.symbol, 'HBAR');
+  assert.equal(first.persisted?.cursor, '1796488346.516702922');
+  assert.match(seenUrls[0] ?? '', /order=desc/);
+  assert.doesNotMatch(seenUrls[0] ?? '', /timestamp=/);
+
+  const second = await pollHederaWalletSource({
+    source,
+    store,
+    mirrorClient,
+    supportedPools: [],
+    observedAt: '2026-12-05T16:36:00Z',
+  });
+  assert.equal(second.ok, true);
+  assert.match(seenUrls[1] ?? '', /order=asc/);
+  assert.match(seenUrls[1] ?? '', /timestamp=gt%3A1796488346\.516702922/);
+});
