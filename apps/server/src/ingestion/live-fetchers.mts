@@ -1,4 +1,5 @@
 import {
+  normalizeChainAddress,
   readHttpUrl,
   readIsoUtcTimestamp,
   readNonEmptyString,
@@ -39,6 +40,7 @@ export const DEFAULT_RSS_USER_AGENT = 'KantoraResearchBot/0.1 (+https://kantora.
 const MIN_RATE_LIMIT_BACKOFF_MS = 30_000;
 const DEFAULT_RATE_LIMIT_BACKOFF_MS = 120_000;
 const MAX_RATE_LIMIT_BACKOFF_MS = 300_000;
+const INITIAL_WALLET_LOOKBACK_SECONDS = 86_400n;
 
 export interface CoinDeskRssCacheEntry {
   etag?: string;
@@ -185,6 +187,18 @@ export function createHederaMirrorClient(options: {
   ).replace(/\/+$/, '');
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
+  async function fetchTransactions(query: URLSearchParams): Promise<readonly HederaMirrorTransaction[]> {
+    const response = await fetchImpl(`${baseUrl}/api/v1/transactions?${query.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) {
+      throw new Error(`Hedera Mirror Node HTTP ${String(response.status)}`);
+    }
+    const body = (await response.json()) as { transactions?: HederaMirrorTransaction[] };
+    return Array.isArray(body.transactions) ? body.transactions : [];
+  }
+
   return {
     async fetchAccountTransactions(
       accountId: string,
@@ -204,15 +218,20 @@ export function createHederaMirrorClient(options: {
         query.set('timestamp', `gt:${params.sinceConsensusTimestamp}`);
       }
 
-      const response = await fetchImpl(`${baseUrl}/api/v1/transactions?${query.toString()}`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) {
-        throw new Error(`Hedera Mirror Node HTTP ${String(response.status)}`);
-      }
-      const body = (await response.json()) as { transactions?: HederaMirrorTransaction[] };
-      return Array.isArray(body.transactions) ? body.transactions : [];
+      const transactions = await fetchTransactions(query);
+      if (transactions.length > 0 || query.has('timestamp')) return transactions;
+
+      // Some accounts with only child transfers return no rows for an unbounded ascending query.
+      const descending = new URLSearchParams(query);
+      descending.set('order', 'desc');
+      descending.set('limit', '1');
+      const latest = (await fetchTransactions(descending)).at(0);
+      if (latest === undefined) return transactions;
+      const latestSeconds = BigInt(latest.consensus_timestamp.split('.')[0]);
+      const start = latestSeconds > INITIAL_WALLET_LOOKBACK_SECONDS
+        ? latestSeconds - INITIAL_WALLET_LOOKBACK_SECONDS : 0n;
+      query.set('timestamp', `gte:${start.toString()}.000000000`);
+      return fetchTransactions(query);
     },
 
     async fetchTransactionById(txId: string, options?): Promise<HederaMirrorTransaction | null> {
@@ -362,12 +381,30 @@ export async function pollHederaWalletSource(options: {
 
     const events: KantoraEvent[] = [];
     let newestTimestamp = previousCursor;
+    const poolAddresses = new Set(options.supportedPools
+      .filter((pool) => pool.network === options.source.network)
+      .map((pool) => normalizeChainAddress(pool.poolAddress)));
+    const swapParents = new Map<string, HederaMirrorTransaction | null>();
+
+    for (const tx of transactions) {
+      if ((tx.nonce ?? 0) === 0 || tx.scheduled === true || tx.result !== 'SUCCESS'
+        || !tx.token_transfers?.some(({ account }) => poolAddresses.has(normalizeChainAddress(account)))) continue;
+      const id = normalizeHederaMirrorTxId(tx.transaction_id);
+      if (swapParents.has(id)) continue;
+      const parent = await options.mirrorClient.fetchTransactionById(id, { includeChildTokenTransfers: true });
+      if (parent === null) throw new Error('Mirror Node swap parent is not available yet');
+      swapParents.set(id, parent);
+    }
 
     for (const tx of transactions) {
       if (newestTimestamp === null || tx.consensus_timestamp > newestTimestamp) {
         newestTimestamp = tx.consensus_timestamp;
       }
-      const classified = classifyHederaMirrorTransaction(tx, {
+      const id = normalizeHederaMirrorTxId(tx.transaction_id);
+      const parent = swapParents.get(id);
+      if (parent === null) continue;
+      if (parent !== undefined) swapParents.set(id, null);
+      const classified = classifyHederaMirrorTransaction(parent ?? tx, {
         sourceId: options.source.id,
         dataSource: options.source.dataSource,
         network: options.source.network,

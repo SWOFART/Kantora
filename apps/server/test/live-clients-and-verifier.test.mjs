@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { URL } from 'node:url';
 
 import { fixtureSignalOffer } from '../../../packages/contracts/fixtures/signed-signals.mts';
 import { InMemoryDurableIngestionStore } from '../src/ingestion/event-store.mts';
@@ -38,6 +39,67 @@ test('Mirror Node lookup ignores successful child and scheduled records for a fa
   assert.deepEqual(await mirror.fetchTransactionById('0.0.900001@1796494690.168208890'), submitted);
   transactions = [child, scheduled];
   assert.equal(await mirror.fetchTransactionById(transaction_id), null);
+});
+
+test('wallet polling publishes one swap when Mirror Node splits the two token legs', async () => {
+  const timestamp = '1796494695.957041511';
+  const root = {
+    transaction_id: '0.0.900099-1796494690-168208890',
+    consensus_timestamp: timestamp,
+    nonce: 0,
+    result: 'SUCCESS',
+  };
+  const spent = {
+    ...root, nonce: 1, parent_consensus_timestamp: timestamp, consensus_timestamp: '1796494695.957041512',
+    token_transfers: [
+      { token_id: HEDERA_POOL.tokenA.address, account: '0.0.900099', amount: -100 },
+      { token_id: HEDERA_POOL.tokenA.address, account: HEDERA_POOL.poolAddress, amount: 100 },
+    ],
+  };
+  const acquired = {
+    ...root, nonce: 2, parent_consensus_timestamp: timestamp, consensus_timestamp: '1796494695.957041513',
+    token_transfers: [
+      { token_id: HEDERA_POOL.tokenB.address, account: HEDERA_POOL.poolAddress, amount: -20 },
+      { token_id: HEDERA_POOL.tokenB.address, account: '0.0.900099', amount: 20 },
+    ],
+  };
+  let parentLookups = 0;
+  const mirrorClient = createHederaMirrorClient({
+    baseUrl: 'https://mirror.example.test',
+    fetchImpl: async (url) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith(root.transaction_id)) {
+        parentLookups += 1;
+        return globalThis.Response.json({ transactions: [root, spent, acquired] });
+      }
+      if (searchParams.get('order') === 'desc') return globalThis.Response.json({ transactions: [acquired] });
+      if (searchParams.get('timestamp') === 'gte:1796408295.000000000') {
+        return globalThis.Response.json({ transactions: [spent, acquired] });
+      }
+      return globalThis.Response.json({ transactions: [] });
+    },
+  });
+  const now = '2026-12-05T19:00:00Z';
+  const store = new InMemoryDurableIngestionStore();
+  const options = {
+    source: {
+      id: 'src:wallet:live:hedera-testnet:0.0.900099',
+      dataSource: 'live', kind: 'wallet', network: 'hedera-testnet', address: '0.0.900099',
+      createdAt: now, updatedAt: now,
+    },
+    store, mirrorClient, supportedPools: [HEDERA_POOL], observedAt: now,
+  };
+  const result = await pollHederaWalletSource(options);
+  const replay = await pollHederaWalletSource(options);
+  const [event] = result.persisted?.inserted ?? [];
+  assert.equal(result.ok, true);
+  assert.equal(result.persisted?.inserted.length, 1);
+  assert.equal(result.persisted?.cursor, acquired.consensus_timestamp);
+  assert.equal(event?.kind, 'wallet_swap');
+  assert.equal(event?.asset.address, HEDERA_POOL.tokenB.address);
+  assert.equal(event?.evidence.txId, root.transaction_id);
+  assert.equal(replay.persisted?.inserted.length, 0);
+  assert.equal(parentLookups, 1);
 });
 
 test('live ingestion pollers advance cursors, deduplicate replays, and isolate a failing feed', async () => {
