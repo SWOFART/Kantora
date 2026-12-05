@@ -188,7 +188,12 @@ export function createResearchHttpHandler(
       }
 
       if (method === 'GET' && pathname.startsWith('/research/offers/') && deps.x402Service !== undefined) {
-        const offerId = decodeURIComponent(pathname.slice('/research/offers/'.length));
+        let offerId: string;
+        try {
+          offerId = decodeURIComponent(pathname.slice('/research/offers/'.length));
+        } catch {
+          return jsonResponse(400, { code: 'INVALID_REQUEST', message: 'Malformed offerId path encoding' });
+        }
         const offer = deps.x402Service.getOffer(offerId);
         if (offer === undefined) {
           return jsonResponse(404, {
@@ -208,7 +213,12 @@ export function createResearchHttpHandler(
       }
 
       if (method === 'GET' && pathname.startsWith('/research/keys/') && deps.keyRing !== undefined) {
-        const keyId = decodeURIComponent(pathname.slice('/research/keys/'.length));
+        let keyId: string;
+        try {
+          keyId = decodeURIComponent(pathname.slice('/research/keys/'.length));
+        } catch {
+          return jsonResponse(400, { code: 'INVALID_REQUEST', message: 'Malformed keyId path encoding' });
+        }
         const key = deps.keyRing.resolveVerificationKey(deps.keyRing.issuerId, keyId);
         if (key === undefined) {
           return jsonResponse(404, {

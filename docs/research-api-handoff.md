@@ -29,24 +29,34 @@ This document provides Person B's handoff material for the TypeScript frontend (
 | `POST /research/signals` | Buyer + x402 | Returns `402` challenge (with `X-Payment-*` headers), `200` signed signal + receipt, `403 BUYER_MISMATCH`, or `409 PAYLOAD_MISMATCH` |
 | `GET /research/keys`, `GET /research/keys/:keyId` | Public read-only | Fetch active and historical rotated Ed25519 verification keys |
 
+## Staging deployment & testnet asset references
+
+- **Public staging HTTPS URL:** `https://kantora.ikodo.dev`
+- **Public deployment manifest:** `GET https://kantora.ikodo.dev/manifest` (`deployments/hedera-testnet.manifest.json`, Hedera testnet chain `296`)
+- **Published testnet tokens:** `WHBAR` (`0.0.15058`, 8 decimals), Circle testnet `USDC` (`0.0.429274`, 6 decimals)
+- **Owner authentication:** send `Authorization: Bearer $KANTORA_OWNER_API_TOKEN` for `POST /sources/*` mutations. Public callers have read-only access and receive `403` on mutations. Staging rejects `dataSource: "fixture"` on `/sources/*`.
+
 ## Read-only external walkthrough (`curl`, no team credentials)
 
-Set `BASE_URL` to the public staging HTTPS URL once Person A publishes it (#1, #13):
-
 ```sh
-# 1. Inspect public trusted sources, attribution provenance, and feed health
-curl -sS "$BASE_URL/sources"
-curl -sS "$BASE_URL/sources/links"
-curl -sS "$BASE_URL/sources/health"
+BASE_URL="https://kantora.ikodo.dev"
+
+# 1. Inspect public health, deployment manifest, trusted sources, attribution links, and feed health
+curl -fsS "$BASE_URL/health"
+curl -fsS "$BASE_URL/manifest"
+curl -fsS "$BASE_URL/sources"
+curl -fsS "$BASE_URL/sources/links"
+curl -fsS "$BASE_URL/sources/health"
 
 # 2. Confirm public readers cannot mutate sources (expects HTTP 403)
 curl -i -sS -X POST "$BASE_URL/sources/wallet" \
   -H "content-type: application/json" \
   -d '{"dataSource":"live","network":"hedera-testnet","address":"0.0.900099"}'
 
-# 3. Read public Research offers and Ed25519 verification key ring
-curl -sS "$BASE_URL/research/offers"
-curl -sS "$BASE_URL/research/keys"
+# 3. Read live events, Research offers, and Ed25519 verification key ring
+curl -fsS "$BASE_URL/events"
+curl -fsS "$BASE_URL/research/offers"
+curl -fsS "$BASE_URL/research/keys"
 ```
 
 ## Independent signed-signal verification
