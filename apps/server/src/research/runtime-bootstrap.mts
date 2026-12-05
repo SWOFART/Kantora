@@ -19,6 +19,7 @@ import {
 } from '../../../../packages/contracts/src/signed-signals.mts';
 import type { DurableIngestionStore } from '../ingestion/event-store.mts';
 import type { SupportedPoolConfig } from '../ingestion/wallet-activity.mts';
+import { toHederaCaip2Network, toHederaX402Asset } from './blocky402-facilitator.mts';
 import { ResearchKeyRing } from './signer.mts';
 import type { ResearchX402Service } from './x402-service.mts';
 
@@ -35,6 +36,13 @@ export interface ResearchRuntimeConfig {
   rhizoNetwork: string;
   rhizoCostAsset: string;
   rhizoDefaultCostBaseUnits: string;
+  rhizoHederaAccountId?: string;
+  rhizoHederaPrivateKey?: string;
+  rhizoPaymentNetwork?: string;
+  rhizoPaymentAsset?: string;
+  rhizoMaxRequestCostBaseUnits?: string;
+  rhizoUseJsonResponseFormat?: boolean;
+  rhizoRequestTimeoutMs?: number;
   offerPriceBaseUnits: string;
   offerPaymentAsset: string;
   offerValiditySeconds: number;
@@ -145,6 +153,34 @@ export function validateResearchRuntimeConfig(config: ResearchRuntimeConfig): Re
   readNetworkId(config.rhizoNetwork, 'RHIZO_NETWORK');
   readNonEmptyString(config.rhizoCostAsset, 'RHIZO_COST_ASSET');
   readDecimalBaseUnits(config.rhizoDefaultCostBaseUnits, 'RHIZO_DEFAULT_COST_BASE_UNITS');
+  const hasRhizoAccount = config.rhizoHederaAccountId !== undefined;
+  const hasRhizoKey = config.rhizoHederaPrivateKey !== undefined;
+  if (hasRhizoAccount !== hasRhizoKey) {
+    throw new TypeError(
+      'Both RHIZO_HEDERA_ACCOUNT_ID and RHIZO_HEDERA_PRIVATE_KEY must be set together',
+    );
+  }
+  if (config.rhizoHederaAccountId !== undefined) {
+    readWalletOrTokenAddress(config.rhizoHederaAccountId, 'RHIZO_HEDERA_ACCOUNT_ID');
+  }
+  if (config.rhizoHederaPrivateKey !== undefined) {
+    readNonEmptyString(config.rhizoHederaPrivateKey, 'RHIZO_HEDERA_PRIVATE_KEY');
+  }
+  if (config.rhizoPaymentNetwork !== undefined) {
+    toHederaCaip2Network(config.rhizoPaymentNetwork);
+  }
+  if (config.rhizoPaymentAsset !== undefined) {
+    toHederaX402Asset(config.rhizoPaymentAsset);
+  }
+  if (config.rhizoMaxRequestCostBaseUnits !== undefined) {
+    readPositiveBaseUnits(
+      config.rhizoMaxRequestCostBaseUnits,
+      'RHIZO_MAX_REQUEST_COST_BASE_UNITS',
+    );
+  }
+  if (config.rhizoRequestTimeoutMs !== undefined) {
+    readPositiveInteger(config.rhizoRequestTimeoutMs, 'RHIZO_REQUEST_TIMEOUT_MS');
+  }
   readPositiveBaseUnits(config.offerPriceBaseUnits, 'RESEARCH_OFFER_PRICE_BASE_UNITS');
   readNonEmptyString(config.offerPaymentAsset, 'RESEARCH_OFFER_PAYMENT_ASSET');
   readPositiveInteger(config.offerValiditySeconds, 'RESEARCH_OFFER_VALIDITY_SECONDS');
