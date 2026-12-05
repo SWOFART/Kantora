@@ -14,6 +14,14 @@ Run these checks against the release candidate. Store the environment, commit, c
 | Operations | Restart worker and database client, interrupt one feed, restore a staging backup. | Cursors recover without duplicate events. Health reports the last successful cycle and stale source. Uncertain settlement stays pending. | A |
 | Public walkthrough | From a fresh client resolve the ENS name, request two public decisions and follow their links. | An outsider can explain why one executed and the other skipped, verify the signature, distinguish networks and inspect separate payment and swap receipts. | A + B + C |
 
+## Research source rollout acceptance
+
+| Check | Action | Pass condition | Owner |
+|---|---|---|---|
+| X search and recovery | Return more than one page for a tracked query, interrupt the read before the last page, then retry. Import one of the returned posts by URL. | The retry saves all matching events and advances the cursor after the batch succeeds. Each post has one event ID. A gap beyond the search window is visible in source health. | B |
+| Ethereum wallet proof | Read a finalized DEX swap, an ordinary transfer and an exchange deposit for a watched address. Import the swap by hash. | The swap shows the wallet's verified asset flows and direction. Transfer and deposit records remain transfers. Reimporting the swap opens the existing event. | B |
+| Post and wallet evidence | Match a post and swap for a linked source, then try a different asset, an ambiguous attribution and manually entered text. | Activity shows both links for a verified match. The other cases retain their available evidence and verification status. Changing either reference in a paid two-source signal invalidates the signature. | B + C + Danya |
+
 ## Submission evidence
 
 - **Hedera Smartest DeFi Agent:** Include public setup, decision logic, executable Hedera testnet or mainnet action and a short decision-to-action video. Tie each bonus to an artifact: live input with timestamp, enforced budget or approval, HCS sequence, three agents' coordinated decisions, an x402 data purchase and a resolvable on-chain HCS-14 or ERC-8004 identity.

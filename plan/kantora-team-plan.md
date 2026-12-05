@@ -12,6 +12,27 @@ Ship a continuously running Hedera testnet trader that buys signed research, eva
 
 [Runtime and integration contracts](kantora-architecture.md) · [Acceptance tests and release](kantora-release.md) · [Frontend handoff for Danya](kantora-frontend.md)
 
+## Verified baseline
+
+Checked GitHub main at [`2812ba6`](https://github.com/SWOFART/Kantora/commit/2812ba65431a9c81e9e76dc1662c0e992510a0ce) and public staging on 2026-12-05.
+
+- **Source collection:** CoinDesk RSS, the shared source catalog, source attribution and durable cursors are in place. The code includes X account timelines and Hedera wallet polling. Staging had X disabled and zero configured wallet pools. [Source health](https://kantora.ikodo.dev/sources/health) · [Worker health](https://kantora.ikodo.dev/health)
+- **Research and execution:** Staging served a real RSS event, a decision candidate, a priced x402 offer and an Ed25519 verification key. Hedera Mirror Node confirmed a separate SaucerSwap testnet swap. One staging decision with a purchased signal, a published decision and a confirmed swap still needs end-to-end verification. [Offers](https://kantora.ikodo.dev/research/offers) · [Swap receipt](https://hashscan.io/testnet/transaction/0.0.11749713-1796494915-723228911)
+- **Frontend:** Watch already adds sources with owner credentials. Activity already reads events and decisions and displays available evidence and receipts. [Staging site](https://kantora.ikodo.dev/)
+
+## Accepted Research source rollout
+
+Research sells a signed, time-limited conclusion with evidence about a specific event. Trader or an independent buyer pays through x402. The public watchlist and event history provide discovery. Record testnet purchases as integration evidence and independent customer payments as revenue only when received on mainnet.
+
+| Work | Owner | Deliverable |
+|---|---|---|
+| Monitor selected X accounts | B + A | Extend the existing X client with official Recent Search. Filter by tracked author and relevant assets or terms before retrieving posts. Keep account timelines for priority authors that need broader coverage. Resolve `@handle` to a stable ID on the server, complete pagination before advancing cursors, and set a spend limit. |
+| Observe Ethereum wallets | B + A | Add an Ethereum mainnet indexer client alongside Hedera Mirror Node. Verify finalized receipts and the watched wallet's asset flows for supported DEX swaps. Start with one DEX and a small set of publicly attributed sources. |
+| Import individual records | B + Danya | Add owner-authenticated import by X post URL or transaction hash and network. Retrieve the original record and reuse the same validation, deduplication and event store. Treat manually supplied text as unverified. |
+| Correlate post and swap | B + C + Danya | Link related evidence using source attribution, asset identity and publication or transaction time. Show both links in Activity. If a paid signal relies on both pieces of evidence, sign both references and update the verifier with the payload version. |
+
+Use the existing shared catalog for team-managed sources. Research can surface a candidate for owner review when source discovery is added. Introduce per-client subscriptions when customers need private lists. Evaluate Filtered Stream when measured latency warrants it, and add Hyperliquid if positions or fills become a product requirement. Automated execution continues on Hedera Testnet during this release.
+
 ## Milestones
 
 Each owner can open a pull request against agreed fixtures before the upstream integration is live. Include a reproducible command or receipt with each handoff. The live API identifies fixtures explicitly and uses live records for the public demo.
@@ -19,14 +40,14 @@ Each owner can open a pull request against agreed fixtures before the upstream i
 ### M1 · Prove the market and agree on contracts
 
 - **A:** Fund separate testnet accounts for Treasury, Trader and Research. Verify token association, available HBAR for fees and the exact router deployment. Supply the public deployment manifest and a migration command.
-- **B:** Add runtime validation and fixtures for the event and signal records. Resolve an X handle to a stable account ID and read one public post using authorized API access. Record API permissions and quotas.
+- **B:** Add runtime validation and fixtures for the event and signal records. Resolve an X handle to a stable account ID and read one public post using authorized API access. Record Search and Lookup access, quotas and read costs.
 - **C:** Validate one economically comparable pair on both venues. Record which wrapped assets, networks and decimals are being compared. Publish a successful Hedera receipt and a response fixture for a skipped decision.
 - **Exit:** A second developer can reproduce both quotes for the same input size and inspect the Hedera receipt. If the pool lacks liquidity, select another pair before building strategy logic around it.
 
 ### M2 · Deliver a live event to Research
 
 - **A:** Deploy the worker with persistent cursors, structured logs and a last-success timestamp per source. Exercise a database backup and restore on staging.
-- **B:** Connect CoinDesk RSS, authorized X account timelines and confirmed wallet activity. Accept X profiles and standalone wallets in Trusted Sources. Preserve history when a profile is linked later. Implement the proof rules in the architecture document.
+- **B:** Connect CoinDesk RSS and confirmed Hedera wallet activity. Accept X profiles and standalone wallets in Trusted Sources. Preserve history when a profile is linked later. Use the accepted Research source rollout above for filtered X collection, Ethereum wallets and manual import.
 - **C:** Expose the event feed, source management and individual decision reads. Consume the same event twice in a test and verify that it creates one decision candidate.
 - **Exit:** Anyone can open the original announcement or the transaction behind a wallet event. An ordinary token transfer stays classified as a transfer. After restart the worker resumes from its last durable cursor.
 

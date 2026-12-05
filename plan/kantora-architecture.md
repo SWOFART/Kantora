@@ -6,11 +6,20 @@ Use Node.js and TypeScript in a pnpm monorepo. Put runtime schemas and example p
 
 | Input | Implementation | Eligibility for trading review |
 |---|---|---|
-| Official announcement | Read RSS or authorized X timelines, resolve the primary source, store source ID, permalink, author ID, asset, publication time and retrieval time. Deduplicate reposts. | Research verifies the specific claim against the primary source. A wallet is optional. |
-| Wallet activity | Follow configured network and address. Use the Hedera Mirror Node or the relevant EVM receipt and logs. Decode a supported pool's swap, verify finality and account for the observed wallet's asset flows. | A confirmed purchase needs a transaction, acquired asset and direction. Keep ambiguous activity in Research. |
+| Official announcement or X post | Read RSS or official X API v2. Use Recent Search for filtered collection and account timelines when selected authors need broader coverage. Record source ID, post ID, permalink, author ID, asset, publication time and retrieval time. | Research verifies the specific claim against the primary source. A wallet is optional. |
+| Wallet activity | Follow configured network and address. Use Hedera Mirror Node for Hedera. Use an Ethereum mainnet indexer to find candidate transactions and verify finalized receipts and logs. Decode swaps for supported venues and account for the observed wallet's asset flows. | A confirmed swap needs a transaction, asset flows and direction. Keep ambiguous activity in Research. |
 | Market quotes | Fetch a Uniswap v4 reference quote with an explicit pool key, direction and size. Fetch executable SaucerSwap output for comparable units. Store chain, token addresses, decimals, block or timestamp and fees. | Reject stale or incomparable quotes. Record why a reference changed the size or vetoed execution. Cross-chain price differences alone do not establish achievable profit. |
 
 The owner can add a stable X user ID, a wallet identified by network and address, or a link between both. Record the link's provenance and distinguish a third-party attribution from proof of wallet control. Linking a wallet preserves earlier events and permalinks. Apply authorization to all source mutations.
+
+### Collection and evidence matching
+
+- **X:** Resolve a new handle through the provider and store the stable account ID. Filter author and asset terms in Recent Search before retrieving posts. Keep cursors per search rule or account timeline. Complete pagination before advancing the cursor and persist the cursor with the events. Report a gap if an outage exceeds the recent search window. Deduplicate by X post ID across search, timelines and manual import. Cap provider spend and record returned posts before local filtering.
+- **Wallets:** Reuse the wallet event contract for Ethereum mainnet. Index candidate transactions by watched address, confirm finality, and derive the swap direction from the wallet's verified asset flows. Deduplicate by network, transaction hash and log index. An exchange deposit or ordinary transfer provides evidence of a transfer.
+- **Manual import:** Accept a post URL or a transaction hash with a network in the owner interface. Extract the identifier, retrieve it through the configured provider and send the result through ordinary ingestion. Preserve manual provenance. User-supplied text without source verification stays in Research as an unverified claim. Apply the same freshness and trading permissions to verified imports.
+- **Correlation:** Use the source attribution, a resolved asset and the time window to link a post to a wallet event. Preserve each event's own proof and timestamps. Store an ambiguous match as unverified. A wallet alert can stand on its receipt, and an announcement can stand on its primary source. When a paid result relies on both, include both references in the signed payload and verify them under its serialization version.
+
+[X Search](https://docs.x.com/x-api/posts/search/introduction) · [X Post Lookup](https://docs.x.com/x-api/posts/lookup/introduction) · [X Developer Policy](https://docs.x.com/developer-terms/policy) · [Hedera Mirror Node](https://mainnet-public.mirrornode.hedera.com/api/v1/docs/)
 
 ## New-token purchases from X
 
@@ -29,7 +38,7 @@ Combine enabled controls using AND. Treasury reserves funds and any purchase slo
 
 ## One decision from start to finish
 
-1. **Worker:** Start with a proposed 60-second polling interval subject to provider quotas. Persist source cursors atomically with ingested events. Deduplicate by provider and event ID, or network, transaction and log index. Isolate a failing source and report its freshness.
+1. **Worker:** Start with a proposed 60-second polling interval subject to provider quotas. Persist source and search cursors atomically with ingested events. Apply the same event identity across intake paths. Isolate a failing source and report its freshness.
 2. **Trader:** For a pair covered by the active mandate (including a qualifying new-token permission), store the baseline action, amount and input snapshot before reading the paid signal. Bound the purchase by its posted price, remaining research budget and relevance to the pending decision.
 3. **Research branch only:** Publish the asset, topic, validity period and price. After verified x402 settlement, deliver the signed signal with its ID, evidence URL or transaction, observation time, expiry and direction or insufficient-evidence outcome. Bind the signed payload to its version and issuer. Record model and inference cost. External text is input data; the model has no signing credentials.
 4. **Treasury:** Within a database transaction reserve the purchase or trade amount and expected fees. Available funds equal confirmed balance less outstanding commitments and fee reserve. Enforce per-action and daily limits across concurrent decisions. Record scheduled transfers until executed, expired or cancelled; a schedule does not reserve funds on-chain.
