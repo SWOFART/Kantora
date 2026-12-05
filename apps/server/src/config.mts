@@ -6,6 +6,10 @@ import {
 } from '@kantora/contracts/deployment-manifest';
 import type { SupportedPoolConfig } from './ingestion/wallet-activity.mts';
 import {
+  DEFAULT_RHIZO_ENDPOINT_URL,
+  DEFAULT_RHIZO_MODEL,
+} from './research/rhizo-inference.mts';
+import {
   parseRotatedVerificationKeysJson,
   parseSupportedPoolsJson,
   validateResearchRuntimeConfig,
@@ -105,6 +109,25 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
   const hederaManifest = loadManifestFromPath(manifestPath);
 
   const rotatedKeysRaw = readOptionalEnv('RESEARCH_ROTATED_KEYS_JSON');
+  const rhizoHederaAccountId = readOptionalEnv('RHIZO_HEDERA_ACCOUNT_ID');
+  const rhizoHederaPrivateKey = readOptionalEnv('RHIZO_HEDERA_PRIVATE_KEY');
+  const explicitRhizoEndpoint = readOptionalEnv('RHIZO_ENDPOINT_URL');
+  const explicitRhizoModel = readOptionalEnv('RHIZO_MODEL');
+  const rhizoEnabled =
+    explicitRhizoEndpoint !== undefined ||
+    explicitRhizoModel !== undefined ||
+    rhizoHederaAccountId !== undefined ||
+    rhizoHederaPrivateKey !== undefined;
+  const rhizoEndpointUrl = rhizoEnabled
+    ? (explicitRhizoEndpoint ?? DEFAULT_RHIZO_ENDPOINT_URL)
+    : undefined;
+  const rhizoModel = rhizoEnabled ? (explicitRhizoModel ?? DEFAULT_RHIZO_MODEL) : undefined;
+  const rhizoPaymentNetwork =
+    readOptionalEnv('RHIZO_PAYMENT_NETWORK') ?? `hedera:${hederaManifest.network}`;
+  const rhizoPaymentAsset = readOptionalEnv('RHIZO_PAYMENT_ASSET') ?? 'HBAR';
+  const rhizoMaxRequestCostBaseUnits = readOptionalEnv('RHIZO_MAX_REQUEST_COST_BASE_UNITS');
+  const rhizoRequestTimeoutMs = readIntEnv('RHIZO_REQUEST_TIMEOUT_MS', 120_000, 10_000, 300_000);
+
   const research = validateResearchRuntimeConfig({
     issuerId: readOptionalEnv('RESEARCH_ISSUER_ID') ?? 'kantora-research-testnet',
     keyId: readOptionalEnv('RESEARCH_KEY_ID') ?? 'research-ed25519-v1',
@@ -126,18 +149,20 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
         }),
     rotatedVerificationKeys:
       rotatedKeysRaw === undefined ? [] : parseRotatedVerificationKeysJson(rotatedKeysRaw),
-    ...(readOptionalEnv('RHIZO_ENDPOINT_URL') === undefined
-      ? {}
-      : { rhizoEndpointUrl: readOptionalEnv('RHIZO_ENDPOINT_URL') }),
-    ...(readOptionalEnv('RHIZO_MODEL') === undefined
-      ? {}
-      : { rhizoModel: readOptionalEnv('RHIZO_MODEL') }),
+    ...(rhizoEndpointUrl === undefined ? {} : { rhizoEndpointUrl }),
+    ...(rhizoModel === undefined ? {} : { rhizoModel }),
     ...(readOptionalEnv('RHIZO_API_KEY') === undefined
       ? {}
       : { rhizoApiKey: readOptionalEnv('RHIZO_API_KEY') }),
     rhizoNetwork: readOptionalEnv('RHIZO_NETWORK') ?? 'rhizo-testnet',
-    rhizoCostAsset: readOptionalEnv('RHIZO_COST_ASSET') ?? 'USDC',
+    rhizoCostAsset: readOptionalEnv('RHIZO_COST_ASSET') ?? rhizoPaymentAsset,
     rhizoDefaultCostBaseUnits: readOptionalEnv('RHIZO_DEFAULT_COST_BASE_UNITS') ?? '1000',
+    ...(rhizoHederaAccountId === undefined ? {} : { rhizoHederaAccountId }),
+    ...(rhizoHederaPrivateKey === undefined ? {} : { rhizoHederaPrivateKey }),
+    rhizoPaymentNetwork,
+    rhizoPaymentAsset,
+    ...(rhizoMaxRequestCostBaseUnits === undefined ? {} : { rhizoMaxRequestCostBaseUnits }),
+    rhizoRequestTimeoutMs,
     offerPriceBaseUnits: readOptionalEnv('RESEARCH_OFFER_PRICE_BASE_UNITS') ?? '50000',
     offerPaymentAsset:
       readOptionalEnv('RESEARCH_OFFER_PAYMENT_ASSET') ?? hederaManifest.tokens.usdc.tokenId,

@@ -30,13 +30,17 @@ The labeled evaluation set lives in `apps/server/src/research/evaluation-dataset
 - Unsupported social claim (`INSUFFICIENT_EVIDENCE`)
 - Prompt-injection attempt (`INSUFFICIENT_EVIDENCE`)
 
-Run against a Rhizo testnet configuration without modifying any trading network or Treasury limit settings:
+Run against the live Rhizo testnet endpoint (`https://api.rhizo.reza.dev/v1/chat/completions`, paid per request over Hedera Testnet x402 via Blocky402 — no API key required) without modifying any trading network or Treasury limit settings:
 
 ```sh
-RHIZO_ENDPOINT_URL=https://... \
-RHIZO_MODEL=<rhizo-testnet-model> \
-RHIZO_API_KEY=<optional-key> \
+RHIZO_HEDERA_ACCOUNT_ID=0.0.<testnet-account> \
+RHIZO_HEDERA_PRIVATE_KEY=<ecdsa-hex-or-der-key> \
+RHIZO_MODEL=nvidia/nemotron-3.5-bolt \
+RHIZO_PAYMENT_ASSET=HBAR \
+RHIZO_MAX_REQUEST_COST_BASE_UNITS=10000000 \
 node scripts/rhizo-eval.mjs
 ```
 
-The command outputs JSON containing `model`, `network`, `total`, `accurate`, `accuracy`, `errorCategories`, `averageLatencyMs`, `costAsset`, and `totalCostBaseUnits`. Escalate to a paid mainnet inference trial only if testnet quality is insufficient and a separate spend cap is approved.
+Supported Rhizo testnet models can be listed from `https://api.rhizo.reza.dev/v1/models` (for example `nvidia/nemotron-3.5-bolt`, `nvidia/nemotron-3-super-120b`, `nvidia/minimax-m3.1-flash`, `poolside/laguna-xs-2.1`). Setting `RHIZO_PAYMENT_ASSET=0.0.429274` pays in Hedera Testnet USDC instead of HBAR.
+
+The command outputs JSON containing `model`, `network`, `total`, `accurate`, `accuracy`, `errorCategories`, `averageLatencyMs`, `costAsset`, `totalCostBaseUnits`, and settled `paymentTxIds`. Escalate to a paid mainnet inference trial only if testnet quality is insufficient and a separate spend cap is approved.

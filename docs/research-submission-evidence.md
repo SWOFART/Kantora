@@ -26,5 +26,5 @@ Implemented in `packages/contracts/src/research-ledger.mts` and `apps/server/src
 | Live X handle-to-ID smoke test & rate limits | #3 | `X_BEARER_TOKEN=... X_HANDLE=... node scripts/x-smoke-test.mjs` | Pending `X_BEARER_TOKEN` |
 | Live CoinDesk RSS & Hedera Mirror Node events | #6 | `HEDERA_WATCH_ACCOUNT_ID=... node scripts/live-ingest-smoke.mjs` | Pending live staging run |
 | Live Hedera testnet x402 offer & payment receipt | #8 | Funded Trader/Research accounts from #2 + `HederaMirrorX402Verifier` | Pending #2 manifest |
-| Live Rhizo testnet labeled quality/latency/cost report | #14 | `RHIZO_ENDPOINT_URL=... RHIZO_MODEL=... node scripts/rhizo-eval.mjs` | Pending Rhizo testnet key |
+| Live Rhizo testnet labeled quality/latency/cost report | #14 | `RHIZO_HEDERA_ACCOUNT_ID=... RHIZO_HEDERA_PRIVATE_KEY=... node scripts/rhizo-eval.mjs` | Pending Hedera Testnet payer |
 | Independent customer purchase & HashScan ledger | #19 | `verifyCustomerAttributionAndLedger` on live ledger export | Pending live external purchase |

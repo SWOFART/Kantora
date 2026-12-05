@@ -39,11 +39,14 @@ export interface X402BuySignalResult {
   signalVerification: SignalVerificationResult;
 }
 
-function parseHederaPrivateKey(key: string | PrivateKey): PrivateKey {
+export function parseHederaPrivateKey(
+  key: string | PrivateKey,
+  fieldName = 'buyerPrivateKey',
+): PrivateKey {
   if (typeof key !== 'string') {
     return key;
   }
-  const clean = readNonEmptyString(key, 'buyerPrivateKey').trim();
+  const clean = readNonEmptyString(key, fieldName).trim();
   if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(clean)) {
     return PrivateKey.fromStringECDSA(clean.startsWith('0x') ? clean.slice(2) : clean);
   }

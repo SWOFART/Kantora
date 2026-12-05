@@ -93,6 +93,27 @@ async function start(): Promise<void> {
           ...(config.research.rhizoApiKey === undefined
             ? {}
             : { apiKey: config.research.rhizoApiKey }),
+          ...(config.research.rhizoRequestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: config.research.rhizoRequestTimeoutMs }),
+          ...(config.research.rhizoHederaAccountId !== undefined &&
+          config.research.rhizoHederaPrivateKey !== undefined
+            ? {
+                x402Payment: {
+                  hederaAccountId: config.research.rhizoHederaAccountId,
+                  hederaPrivateKey: config.research.rhizoHederaPrivateKey,
+                  ...(config.research.rhizoPaymentNetwork === undefined
+                    ? {}
+                    : { network: config.research.rhizoPaymentNetwork }),
+                  ...(config.research.rhizoPaymentAsset === undefined
+                    ? {}
+                    : { preferredAsset: config.research.rhizoPaymentAsset }),
+                  ...(config.research.rhizoMaxRequestCostBaseUnits === undefined
+                    ? {}
+                    : { maxPaymentBaseUnits: config.research.rhizoMaxRequestCostBaseUnits }),
+                },
+              }
+            : {}),
         })
       : undefined;
 
