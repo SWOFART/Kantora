@@ -20,6 +20,7 @@ import {
   PostgresTrustedSourceStore,
 } from './persistence/postgres-stores.mts';
 import { PostgresTraderDecisionStore } from './persistence/postgres-trader-store.mts';
+import { createBlocky402Facilitator } from './research/blocky402-facilitator.mts';
 import { createHederaMirrorX402Verifier } from './research/hedera-x402-verifier.mts';
 import { createRhizoHttpProvider } from './research/rhizo-inference.mts';
 import {
@@ -95,12 +96,24 @@ async function start(): Promise<void> {
         })
       : undefined;
 
+  const facilitator = createBlocky402Facilitator({
+    baseUrl: config.research.x402FacilitatorUrl,
+    requestTimeoutMs: config.research.x402SettlementTimeoutMs,
+    ...(config.research.x402FacilitatorApiKey === undefined
+      ? {}
+      : { apiKey: config.research.x402FacilitatorApiKey }),
+    ...(config.research.x402FacilitatorFeePayer === undefined
+      ? {}
+      : { defaultFeePayer: config.research.x402FacilitatorFeePayer }),
+  });
+
   const x402Service =
     keyRing !== undefined && rhizoProvider !== undefined
       ? new ResearchX402Service({
           keyRing,
           inferenceProvider: rhizoProvider,
           paymentVerifier: createHederaMirrorX402Verifier({ mirrorClient }),
+          facilitator,
           purchaseStore: researchPurchaseStore,
         })
       : undefined;
