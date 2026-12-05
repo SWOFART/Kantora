@@ -100,6 +100,10 @@ export interface FacilitatorPurchaseRequest {
   resourceUrl: string;
 }
 
+interface PurchaseAuthorization {
+  authorizeBuyer?: (buyer: string) => Promise<void>;
+}
+
 export type ResearchPurchaseHttpResult =
   | { status: 200; body: ResearchSignalPurchaseResponse; paymentResponseHeader?: string }
   | (X402PaymentChallenge & {
@@ -192,6 +196,7 @@ export class ResearchX402Service {
 
   async handlePurchaseRequest(
     request: ResearchSignalPurchaseRequest,
+    options: PurchaseAuthorization & { verifiedRecovery?: { offer: ResearchSignalOffer; event: KantoraEvent } } = {},
   ): Promise<ResearchPurchaseHttpResult> {
     let offerId: string;
     let buyer: string;
@@ -210,6 +215,7 @@ export class ResearchX402Service {
         message: error instanceof Error ? error.message : 'Invalid purchase request',
       };
     }
+    await options.authorizeBuyer?.(buyer);
 
     // 1. Check durable buyer-bound idempotency store first (handles lost-response retries with one charge).
     const existing = await this.#purchaseStore.getByIdempotencyKey(idempotencyKey);
@@ -272,7 +278,7 @@ export class ResearchX402Service {
       };
     }
 
-    const storedOffer = this.#offers.get(offerId);
+    const storedOffer = options.verifiedRecovery ?? this.#offers.get(offerId);
     if (storedOffer === undefined) {
       return {
         status: 404,
@@ -282,7 +288,12 @@ export class ResearchX402Service {
     }
 
     const nowIso = readIsoUtcTimestamp(this.#now(), 'now');
-    if (Date.parse(nowIso) >= Date.parse(storedOffer.offer.expiresAt)) {
+    if (storedOffer.offer.offerId !== offerId || storedOffer.event.id !== storedOffer.offer.eventId
+      || storedOffer.event.dataSource !== storedOffer.offer.dataSource || storedOffer.offer.issuerId !== this.#keyRing.issuerId) {
+      return { status: 400, code: 'INVALID_REQUEST', message: 'Stored offer does not match the event or issuer' };
+    }
+    if (Date.parse(nowIso) >= Date.parse(storedOffer.offer.expiresAt)
+      && !(options.verifiedRecovery !== undefined && request.paymentProof !== undefined)) {
       return {
         status: 410,
         code: 'OFFER_EXPIRED',
@@ -336,6 +347,7 @@ export class ResearchX402Service {
         receipt.asset !== offer.paymentAsset ||
         receipt.network !== offer.network ||
         BigInt(receipt.amountBaseUnits) < BigInt(offer.priceBaseUnits)
+        || Date.parse(receipt.settledAt) >= Date.parse(offer.expiresAt)
       ) {
         throw new Error('Settled payment receipt does not satisfy the offer terms');
       }
@@ -468,6 +480,7 @@ export class ResearchX402Service {
 
   async handleFacilitatorPurchaseRequest(
     request: FacilitatorPurchaseRequest,
+    options: PurchaseAuthorization = {},
   ): Promise<ResearchPurchaseHttpResult> {
     const facilitator = this.#facilitator;
     if (facilitator === undefined) {
@@ -512,6 +525,7 @@ export class ResearchX402Service {
             message: error instanceof Error ? error.message : 'Invalid buyer address',
           };
         }
+        await options.authorizeBuyer?.(normalizedBuyer);
         const existing = await this.#purchaseStore.getByIdempotencyKey(
           request.idempotencyKey.trim(),
         );
@@ -624,6 +638,7 @@ export class ResearchX402Service {
         };
       }
     }
+    await options.authorizeBuyer?.(verifiedBuyer);
 
     const idempotencyKey =
       request.idempotencyKey !== undefined && request.idempotencyKey.trim().length > 0

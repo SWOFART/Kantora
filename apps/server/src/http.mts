@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Pool } from 'pg';
 import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-manifest';
+import { TRADER_API_VERSION } from '../../../packages/contracts/src/event-decision-reads.mts';
 import { toEventReadProjection } from '../../../packages/contracts/src/events.mts';
 import { checkDatabaseHealth } from './db/pool.mts';
 import type { DurableIngestionStore } from './ingestion/event-store.mts';
@@ -65,6 +66,7 @@ function writeJson(res: ServerResponse, statusCode: number, body: unknown): void
 }
 
 function writeRead(res: ServerResponse, method: string, status: number, body: unknown): void {
+  res.setHeader('x-kantora-trader-version', TRADER_API_VERSION);
   if (method === 'HEAD') {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
     res.end();
@@ -83,7 +85,9 @@ function isDelegatedResearchPath(pathname: string): boolean {
     pathname.startsWith('/research/offers/') ||
     pathname === '/research/keys' ||
     pathname.startsWith('/research/keys/') ||
-    pathname === '/research/signals'
+    pathname === '/research/signals' ||
+    /^\/sources\/x\/[^/]+\/purchase-policy$/.test(pathname) ||
+    pathname === '/treasury/top-ups'
   );
 }
 
@@ -268,7 +272,8 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
       if (detail[1] === 'decisions' && options.decisions !== undefined) {
         const decision = await options.decisions.getPublished(id);
         if (decision !== undefined) {
-          writeRead(res, method, 200, { decision });
+          const evidence = await options.decisions.getEvidence?.(id);
+          writeRead(res, method, 200, { decision, ...(evidence === undefined ? {} : { evidence }) });
           return;
         }
       }

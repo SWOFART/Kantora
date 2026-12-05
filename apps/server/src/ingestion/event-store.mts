@@ -5,6 +5,7 @@ import {
 } from '../../../../packages/contracts/src/canonical-json.mts';
 import {
   parseKantoraEvent,
+  type DirectXTokenPost,
   type KantoraEvent,
 } from '../../../../packages/contracts/src/events.mts';
 import type { TrustedSourceStore } from './trusted-sources.mts';
@@ -22,6 +23,7 @@ export interface PersistBatchInput {
   sourceId: string;
   cursor: string | null;
   events: readonly KantoraEvent[];
+  directTokenPosts?: readonly DirectXTokenPost[];
   completedAt: string;
 }
 

@@ -7,6 +7,7 @@ import { URL } from 'node:url';
 import { Pool } from 'pg';
 import { createPgTransactionalClient } from '../src/db/pool.mts';
 import { PostgresTreasuryStore } from '../src/persistence/postgres-treasury-store.mts';
+import { createTopUpRunner } from '../src/treasury/top-ups.mts';
 
 const connectionString = env.KANTORA_TREASURY_TEST_DATABASE_URL;
 
@@ -20,7 +21,7 @@ test('PostgreSQL serializes reservations and retains a pending transaction after
   try {
     await admin.query(`CREATE SCHEMA ${schema}`);
     pool = connect();
-    for (const migration of ['0001_initial_schema.sql', '0004_treasury_reservations.sql']) {
+    for (const migration of ['0001_initial_schema.sql', '0004_treasury_reservations.sql', '0007_treasury_top_ups.sql']) {
       await pool.query(await readFile(new URL(`../src/db/migrations/${migration}`, import.meta.url), 'utf8'));
     }
 
@@ -76,6 +77,34 @@ test('PostgreSQL serializes reservations and retains a pending transaction after
       'SELECT asset, confirmed_balance::text AS amount FROM treasury_asset_budgets ORDER BY asset',
     );
     assert.deepEqual(rows, [{ asset: 'HBAR', amount: '17' }, { asset: 'USDC', amount: '50' }]);
+
+    const recipient = '0.0.900003';
+    await store.initializeFunding({
+      ...scope, payer: recipient, assets: new Map([['HBAR', budget(0n)]]), purchaseSlotLimits: new Map(),
+    });
+    const topUps = createTopUpRunner({
+      db: createPgTransactionalClient(pool), treasury: store, reserve: scope.payer, recipient,
+      feeBaseUnits: '1', perTransferBaseUnits: '5', dailyBaseUnits: '10',
+      mirrorUrl: 'https://mirror.example.test', paused: () => false, now: () => now,
+    });
+    const prepare = async (id, signedAt) => {
+      await topUps.schedule({ id, amountBaseUnits: '2', dueAt: now.toISOString(), expiresAt: '2026-12-05T14:01:00Z' });
+      await pool.query("UPDATE treasury_top_ups SET state = 'pending', tx_id = $1, signed_at = $2 WHERE id = $1",
+        [id, signedAt]);
+      const topUpIntent = {
+        ...scope, payee: recipient, operation: 'TOP_UP', asset: 'HBAR', amount: 2n,
+        feeAsset: 'HBAR', expectedFee: 1n, idempotencyKey: id,
+      };
+      assert.equal((await store.reserve(topUpIntent, now)).status, 'CREATED');
+      assert.equal((await store.stage(topUpIntent, id, false)).status, 'STAGED');
+      return topUpIntent;
+    };
+    const unsigned = await prepare('fixture-unsigned', null);
+    assert.equal((await topUps.schedule({ id: unsigned.idempotencyKey, cancel: true })).state, 'cancelled');
+    assert.equal((await store.read(unsigned)).status, 'FAILED');
+    const signed = await prepare('fixture-signed', now.toISOString());
+    assert.equal(await topUps.schedule({ id: signed.idempotencyKey, cancel: true }), undefined);
+    assert.equal((await store.read(signed)).status, 'PENDING');
   } finally {
     await pool?.end();
     try {

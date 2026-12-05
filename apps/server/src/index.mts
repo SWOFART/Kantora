@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadServerConfig } from './config.mts';
 import { createDbPool, createPgTransactionalClient } from './db/pool.mts';
 import { createKantoraHttpServer } from './http.mts';
+import { createHcsPublisher } from './hedera/decision-attestations.mts';
 import { createOwnerAuthResolver } from './http/owner-auth.mts';
 import { createResearchHttpHandler } from './http/research-routes.mts';
 import { createHederaMirrorClient } from './ingestion/live-fetchers.mts';
@@ -20,6 +21,7 @@ import {
   PostgresTrustedSourceStore,
 } from './persistence/postgres-stores.mts';
 import { PostgresTraderDecisionStore } from './persistence/postgres-trader-store.mts';
+import { PostgresTreasuryStore } from './persistence/postgres-treasury-store.mts';
 import { createBlocky402Facilitator } from './research/blocky402-facilitator.mts';
 import { createHederaMirrorX402Verifier } from './research/hedera-x402-verifier.mts';
 import { createRhizoHttpProvider } from './research/rhizo-inference.mts';
@@ -28,6 +30,10 @@ import {
   publishEligibleOffersForLiveEvents,
 } from './research/runtime-bootstrap.mts';
 import { ResearchX402Service } from './research/x402-service.mts';
+import { DirectXStore } from './trader/direct-x.mts';
+import { loadTradingRuntimeConfig } from './trader/runtime-config.mts';
+import { createTradingRuntime } from './trader/runtime.mts';
+import { createTopUpRunner } from './treasury/top-ups.mts';
 import { createKantoraWorker } from './worker.mts';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -41,6 +47,8 @@ async function start(): Promise<void> {
   const ingestionStore = new PostgresDurableIngestionStore(dbClient);
   const researchPurchaseStore = new PostgresResearchPurchaseStore(dbClient);
   const decisions = new PostgresTraderDecisionStore(dbClient);
+  const direct = new DirectXStore(dbClient);
+  const paused = () => config.operatorPaused;
 
   try {
     const seeded = await bootstrapConfiguredLiveSources({
@@ -119,6 +127,40 @@ async function start(): Promise<void> {
       : undefined;
 
   const researchRecipient = config.research.recipientAccountId;
+  const traderKey = process.env.HEDERA_TRADER_PRIVATE_KEY;
+  let trading: Awaited<ReturnType<typeof createTradingRuntime>> | undefined;
+  if (config.tradingConfigPath && config.hederaManifest.accountsProvisioned && traderKey && x402Service && keyRing) {
+    try {
+      trading = await createTradingRuntime({
+        settings: loadTradingRuntimeConfig(config.tradingConfigPath, config.hederaManifest, keyRing.issuerId),
+        db: dbClient, manifest: config.hederaManifest, events: ingestionStore, decisions,
+        traderPrivateKey: traderKey, x402: x402Service, keyRing, paused,
+        benefitToken: process.env.KANTORA_BENEFIT_API_TOKEN,
+      });
+    } catch {
+      console.error(JSON.stringify({ event: 'trading_init_unavailable' }));
+    }
+  }
+  const hcsTopic = process.env.KANTORA_HCS_TOPIC_ID;
+  const hcsPayer = process.env.KANTORA_HCS_PAYER_ID;
+  const hcsKey = process.env.KANTORA_HCS_PRIVATE_KEY;
+  const hcsFee = process.env.KANTORA_HCS_FEE_BASE_UNITS;
+  const hcs = hcsTopic && hcsPayer && hcsKey && hcsFee ? createHcsPublisher({
+    db: dbClient, topicId: hcsTopic, payer: hcsPayer, privateKey: hcsKey,
+    feeCapBaseUnits: hcsFee, mirrorUrl: config.hederaManifest.mirrorNodeUrl, paused,
+  }) : undefined;
+  const topUpReserve = process.env.KANTORA_TOPUP_RESERVE_ID;
+  const topUpCap = process.env.KANTORA_TOPUP_LIMIT_BASE_UNITS;
+  const topUpDaily = process.env.KANTORA_TOPUP_DAILY_BASE_UNITS;
+  const topUpFee = process.env.KANTORA_TOPUP_FEE_BASE_UNITS;
+  const treasuryAccount = config.hederaManifest.accounts.treasury.accountId;
+  const topUps = config.hederaManifest.accountsProvisioned && treasuryAccount !== null
+    && topUpReserve && topUpCap && topUpDaily && topUpFee ? createTopUpRunner({
+      db: dbClient, treasury: new PostgresTreasuryStore(dbClient), reserve: topUpReserve,
+      recipient: treasuryAccount, privateKey: process.env.KANTORA_TOPUP_RESERVE_PRIVATE_KEY,
+      feeBaseUnits: topUpFee, perTransferBaseUnits: topUpCap, dailyBaseUnits: topUpDaily,
+      mirrorUrl: config.hederaManifest.mirrorNodeUrl, paused,
+    }) : undefined;
   const offerSync =
     x402Service !== undefined && researchRecipient !== null
       ? (now: Date) =>
@@ -167,8 +209,8 @@ async function start(): Promise<void> {
           supportedPoolsCount: config.supportedHederaPools.length,
         },
       }),
-      createTraderModule(decisions),
-      createTreasuryModule(),
+      createTraderModule(decisions, trading, hcs),
+      createTreasuryModule(topUps),
     ],
   });
 
@@ -179,7 +221,11 @@ async function start(): Promise<void> {
     stagingUrl: config.publicStagingUrl,
     trustedSources,
     ingestionStore,
-    decisions,
+    decisions: {
+      listPublished: async () => [...await decisions.listPublished(), ...await direct.published()],
+      getPublished: async (id) => await decisions.getPublished(id) ?? (await direct.published(id)).at(0),
+      getEvidence: async (id) => await decisions.getEvidence(id) ?? await direct.evidence(id),
+    },
     sourceRoutes: createResearchHttpHandler({
       ingestionStore,
       trustedSources,
@@ -187,6 +233,10 @@ async function start(): Promise<void> {
       ...(keyRing === undefined ? {} : { keyRing }),
       liveSourcesOnly: true,
       resolveAuthContext: createOwnerAuthResolver(config.ownerApiToken),
+      protectedBuyers: [config.hederaManifest.accounts.trader.accountId, config.hederaManifest.accounts.trader.evmAddress]
+        .filter((entry) => entry !== null),
+      putDirectPolicy: (author, input) => direct.putPolicy(author, input, new Date()),
+      ...(topUps === undefined ? {} : { createTopUp: (input: unknown) => topUps.schedule(input) }),
     }),
     sourceStaleThresholdMs: config.sourceStaleThresholdMs,
   });
@@ -221,6 +271,9 @@ async function start(): Promise<void> {
     console.log(JSON.stringify({ event: 'kantora_server_stopping', signal }));
     worker.stop();
     server.close(() => {
+      trading?.close();
+      hcs?.close();
+      topUps?.close();
       void pool.end().finally(() => {
         process.exit(0);
       });

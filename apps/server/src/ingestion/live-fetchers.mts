@@ -296,6 +296,7 @@ export async function pollXProfileSource(options: {
       sourceId: options.source.id,
       cursor: timeline.newestId ?? ingested.cursor ?? previousCursor,
       events: ingested.events,
+      directTokenPosts: ingested.directTokenPosts,
       completedAt: nowIso,
     });
     return {

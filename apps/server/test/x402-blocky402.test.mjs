@@ -8,7 +8,7 @@ import {
   decodePaymentResponseHeader,
   encodePaymentSignatureHeader,
 } from '@x402/core/http';
-import { PrivateKey } from '@x402/hedera';
+import { ExactHederaScheme, PrivateKey, createClientHederaSigner } from '@x402/hedera';
 import { fixtureVerifiedAnnouncement } from '../../../packages/contracts/fixtures/events.mts';
 import { createKantoraHttpServer } from '../src/http.mts';
 import { createOwnerAuthResolver } from '../src/http/owner-auth.mts';
@@ -45,6 +45,9 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   let verifyCalls = 0;
   let settleCalls = 0;
   let rejectNextVerify = false;
+  let payer = '0.0.900777';
+  const traderId = '0.0.900990';
+  const traderAlias = '0x1234567890ABCDEF1234567890ABCDEF12345678';
 
   const facilitator = createBlocky402Facilitator({
     baseUrl: 'https://api.testnet.blocky402.com',
@@ -96,7 +99,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
           );
         }
         return new globalThis.Response(
-          JSON.stringify({ isValid: true, payer: '0.0.900777' }),
+          JSON.stringify({ isValid: true, payer }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
@@ -108,7 +111,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
             success: true,
             transaction: '0.0.7162784@1764669700.123456789',
             network: 'hedera:testnet',
-            payer: '0.0.900777',
+            payer,
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
@@ -174,6 +177,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
       x402Service,
       keyRing,
       liveSourcesOnly: true,
+      protectedBuyers: [traderId, traderAlias],
       resolveAuthContext: createOwnerAuthResolver('owner-secret'),
     }),
   });
@@ -277,4 +281,38 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   assert.equal(invalidRes.status, 400);
   assert.equal((await invalidRes.json()).code, 'PAYMENT_INVALID');
   assert.equal(settleCalls, 1);
+
+  await t.test('protected payer requires owner authorization before settlement or replay', async () => {
+    const requirement = decodedRequired.accepts[0];
+    const scheme = new ExactHederaScheme(createClientHederaSigner(traderId, PrivateKey.generateECDSA(), {
+      network: requirement.network,
+    }));
+    const { payload } = await scheme.createPaymentPayload(decodedRequired.x402Version, requirement);
+    const signature = encodePaymentSignatureHeader({
+      resource: decodedRequired.resource, x402Version: decodedRequired.x402Version, accepted: requirement, payload,
+    });
+    const post = (body, headers) => globalThis.fetch(`${baseUrl}/research/signals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'idempotency-key': 'protected-payer-idem', ...headers },
+      body: JSON.stringify({ offerId: offer.offerId, ...body }),
+    });
+    for (const protectedPayer of [traderId, traderAlias.toLowerCase()]) {
+      payer = protectedPayer;
+      const denied = await post({}, { 'payment-signature': signature });
+      assert.equal(denied.status, 403);
+      assert.equal((await denied.json()).code, 'OWNER_AUTH_REQUIRED');
+      assert.equal(settleCalls, 1);
+    }
+
+    payer = traderId;
+    const allowed = await post({}, { 'payment-signature': signature, authorization: 'Bearer owner-secret' });
+    assert.equal(allowed.status, 200);
+    assert.equal(settleCalls, 2);
+    const unsignedReplay = await post({ buyer: traderId }, {});
+    assert.equal(unsignedReplay.status, 403);
+    assert.equal((await unsignedReplay.json()).code, 'OWNER_AUTH_REQUIRED');
+    const signedReplay = await post({}, { 'payment-signature': signature });
+    assert.equal(signedReplay.status, 403);
+    assert.equal(settleCalls, 2);
+  });
 });

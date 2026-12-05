@@ -2,7 +2,7 @@ export interface TreasuryIntent {
   network: string;
   payer: string;
   payee: string;
-  operation: 'RESEARCH_PURCHASE' | 'SWAP';
+  operation: 'RESEARCH_PURCHASE' | 'SWAP' | 'TOP_UP';
   asset: string;
   amount: bigint;
   feeAsset: string;

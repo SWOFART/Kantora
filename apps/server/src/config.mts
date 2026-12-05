@@ -30,6 +30,7 @@ export interface ServerConfig {
   manifestPath: string;
   hederaManifest: HederaDeploymentManifest;
   research: ResearchRuntimeConfig;
+  tradingConfigPath?: string;
 }
 
 function readIntEnv(name: string, fallback: number, min: number, max: number): number {
@@ -94,6 +95,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     process.env.COINDESK_RSS_URL?.trim() || 'https://www.coindesk.com/arc/outboundfeeds/rss/';
   const hederaWatchAccountId = process.env.HEDERA_WATCH_ACCOUNT_ID?.trim() || null;
   const xBearerToken = readOptionalEnv('X_BEARER_TOKEN');
+  const tradingPath = readOptionalEnv('KANTORA_TRADER_CONFIG_PATH');
   const supportedPoolsRaw = readOptionalEnv('SUPPORTED_HEDERA_POOLS_JSON');
   const supportedHederaPools =
     supportedPoolsRaw === undefined ? [] : parseSupportedPoolsJson(supportedPoolsRaw);
@@ -174,6 +176,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     ...(ownerApiToken === undefined ? {} : { ownerApiToken }),
     manifestPath,
     hederaManifest,
+    tradingConfigPath: tradingPath === undefined ? undefined : resolve(repoRoot, tradingPath),
     research,
   };
 }
