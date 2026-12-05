@@ -82,4 +82,19 @@ Set `research.paymentAsset`, `priceBaseUnits` as the maximum offer price, `budge
 
 The configured HTTPS `benefitUrl` receives the decision event ID, independently quoted amounts, output asset, bounded minimum output and research price. It must return those three binding fields plus `grossBenefitBaseUnits`, `researchCostBaseUnits`, `executionCostBaseUnits`, `validUntil`, and `evidence`. Costs and benefit use the SaucerSwap output asset. Missing or expired evidence skips execution. Use an independently verified valuation and never infer realizable profit from the Uniswap reference difference.
 
+For a WHBAR Research offer based on wallet activity, include the SaucerSwap pool below in `SUPPORTED_HEDERA_POOLS_JSON`. Use the Hedera entity IDs in this setting because the wallet poller reads Mirror Node token transfers. Register the observed wallet via the owner-authenticated `POST /sources/wallet` with network `hedera-testnet`. The public wallet `0.0.11748017` has confirmed testnet purchases on this pool. Its trades serve as external event evidence. [Example swap receipt](https://hashscan.io/testnet/transaction/0.0.7314364-1796487221-778252000)
+
+```json
+[
+  {
+    "network": "hedera-testnet",
+    "poolAddress": "0.0.11736691",
+    "protocol": "SaucerSwap v2",
+    "tokenA": { "symbol": "USDC", "network": "hedera-testnet", "address": "0.0.429274", "decimals": 6 },
+    "tokenB": { "symbol": "WHBAR", "network": "hedera-testnet", "address": "0.0.15058", "decimals": 8 },
+    "quoteSymbols": ["USDC"]
+  }
+]
+```
+
 Enable HCS with `KANTORA_HCS_TOPIC_ID`, its testnet payer and signer, and a fee cap. Enable top-ups with a distinct prefunded reserve, testnet signer and transfer/daily/fee caps. The destination comes from the manifest Treasury role. A top-up has an `id`, `amountBaseUnits`, `dueAt`, and `expiresAt`. An owner can send the same `id` with `cancel: true` while the schedule is unsigned.
