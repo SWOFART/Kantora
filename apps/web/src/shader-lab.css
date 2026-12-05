@@ -1,0 +1,150 @@
+.shader-lab {
+  --lab-bg: #f0f0f0;
+  --lab-ink: #181818;
+  --lab-paper: #fafafaef;
+  --lab-edge: #bcbcbc;
+  --lab-quiet: #595959;
+  --lab-detail: 20 20 20;
+  --lab-light: 255 255 255;
+  color: var(--lab-ink);
+  background: var(--lab-bg);
+  border: 1px solid var(--lab-edge);
+}
+.shader-lab[data-tone=dark] {
+  --lab-bg: #151515;
+  --lab-ink: #f0f0f0;
+  --lab-paper: #181818ef;
+  --lab-edge: #545454;
+  --lab-quiet: #bfbfbf;
+  --lab-detail: 236 236 236;
+  --lab-light: 5 5 5;
+  color-scheme: dark;
+}
+.shader-lab-stage {
+  position: relative;
+  min-height: 410px;
+  isolation: isolate;
+  overflow: clip;
+  display: grid;
+  align-items: end;
+  padding: clamp(20px, 5vw, 58px);
+}
+.shader-lab-atmosphere {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background-color: var(--lab-bg);
+}
+.shader-lab-atmosphere::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, var(--lab-bg), transparent 70%);
+}
+.shader-lab-gl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: .73;
+}
+.shader-lab[data-shader=grid] .shader-lab-atmosphere {
+  background-image: linear-gradient(rgb(var(--lab-detail) / .12) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--lab-detail) / .12) 1px, transparent 1px);
+  background-size: 15px 15px;
+}
+.shader-lab[data-shader=dither] .shader-lab-atmosphere {
+  background-image: radial-gradient(ellipse at 63% 34%, transparent 5%, var(--lab-bg) 85%),
+    repeating-conic-gradient(rgb(var(--lab-detail) / .21) 0% 25%, transparent 0% 50%);
+  background-size: auto, 5px 5px;
+}
+.shader-lab[data-shader=waves] .shader-lab-atmosphere {
+  background-image: repeating-radial-gradient(ellipse at 58% -15%, transparent 0 17px,
+    rgb(var(--lab-detail) / .19) 18px 22px, transparent 25px 38px);
+}
+.shader-lab[data-shader=grain] .shader-lab-atmosphere {
+  background-image: radial-gradient(ellipse at 78% 0%, rgb(var(--lab-detail) / .28), transparent 69%),
+    radial-gradient(circle, rgb(var(--lab-detail) / .15) .8px, transparent 1px);
+  background-size: auto, 4px 5px;
+}
+.shader-lab[data-shader=mesh] .shader-lab-atmosphere {
+  background-image: radial-gradient(ellipse at 11% 22%, rgb(var(--lab-light) / .72), transparent 65%),
+    radial-gradient(ellipse at 83% 19%, rgb(var(--lab-detail) / .32), transparent 64%),
+    radial-gradient(ellipse at 62% 69%, rgb(var(--lab-detail) / .15), transparent 62%);
+}
+.shader-lab[data-shader=rays] .shader-lab-atmosphere {
+  background-image: repeating-conic-gradient(from 100deg at 50% -23%, transparent 0 7deg,
+    rgb(var(--lab-detail) / .20) 9deg, transparent 14deg 22deg);
+}
+.shader-lab[data-shader=warp] .shader-lab-atmosphere {
+  background-image: repeating-linear-gradient(130deg, transparent 0 16px, rgb(var(--lab-detail) / .14) 18px 31px, transparent 39px 48px);
+  background-size: 120% 115%;
+}
+.shader-lab-content { min-width: 0; }
+.shader-lab-content h1 { margin-block: 0 24px; color: var(--lab-ink); }
+.shader-lab-content h1:last-child { margin-block-end: 0; }
+.shader-lab-content :is(.watch-grid, .watch-card) { color: var(--lab-ink); }
+.shader-lab-content .watch-card {
+  background: var(--lab-paper);
+  border-color: var(--lab-edge);
+  border-radius: 0;
+}
+.shader-lab-content :is(.watch-card small, .watch-card-action) { color: var(--lab-quiet); }
+.shader-lab-controls {
+  display: flex;
+  gap: 18px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: end;
+  background: var(--lab-paper);
+  padding: 14px clamp(20px, 5vw, 58px);
+  border-top: 1px solid var(--lab-edge);
+}
+.shader-lab-select { display: grid; gap: 4px; }
+.shader-lab-select span, .shader-lab-tones legend { color: var(--lab-quiet); font-size: 12px; }
+.shader-lab-select select {
+  color: var(--lab-ink);
+  background: var(--lab-paper);
+  border: 1px solid var(--lab-edge);
+  border-radius: 0;
+  min-height: 40px;
+  min-width: 132px;
+  padding: 5px 12px;
+  font: inherit;
+}
+.shader-lab-tones {
+  display: flex;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.shader-lab-tones legend { margin-bottom: 4px; padding: 0; }
+.shader-lab-tones label { position: relative; }
+.shader-lab-tones input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.shader-lab-tones span {
+  display: grid;
+  place-items: center;
+  min-height: 40px;
+  padding-inline: 16px;
+  color: var(--lab-ink);
+  border: 1px solid var(--lab-edge);
+}
+.shader-lab-tones label + label span { border-left: 0; }
+.shader-lab-tones input:checked + span { background: var(--lab-ink); color: var(--lab-bg); }
+.shader-lab-tones input:focus-visible + span,
+.shader-lab-select select:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+
+@media (max-width: 640px) {
+  .shader-lab-stage { min-height: 350px; }
+  .shader-lab-controls { gap: 12px; }
+  .shader-lab-tones span { padding-inline: 12px; }
+  .shader-lab-select select { min-width: 110px; }
+}

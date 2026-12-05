@@ -1,0 +1,416 @@
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { ArrowLeft, ArrowUpRight, AtSign, Newspaper, Plus, Wallet } from 'lucide-react'
+import { Empty, Expandable, PrimaryNav, Tabs, Timeline, TimelineItem } from './ui-primitives'
+import { coindeskFeed, SourceSetup, sourceSetup } from './source-setup'
+import { WaitProgress } from './progress'
+import './live.css'
+import './photo-preview.css'
+import './tune-preview.css'
+
+const previewParams = new URLSearchParams(location.search)
+const previewMode = previewParams.get('view')
+const tunedPreview = previewParams.get('tune') === '1'
+const shaderSetting = previewParams.get('shader')
+const gridPreview = previewMode === 'grid'
+const photoPreview = previewMode === 'photo'
+const shaderPreview = previewMode === 'shaders'
+const ShaderLab = lazy(() => import('./shader-lab'))
+const componentLabPreview = previewMode === 'components'
+const ComponentLab = lazy(() => import('./component-lab'))
+const TuneAtmosphere = lazy(() => import('./shader-lab').then(module => ({default: module.TuneAtmosphere})))
+const GridAtmosphere = lazy(() => import('./grid-preview').then(module => ({default: module.GridAtmosphere})))
+const GridMark = lazy(() => import('./grid-preview').then(module => ({default: module.GridMark})))
+const GridNotFound = lazy(() => import('./grid-preview').then(module => ({default: module.GridNotFound})))
+const GridHistory = lazy(() => import('./grid-preview').then(module => ({default: module.GridHistory})))
+const referenceLayouts = {
+  clipo: lazy(() => import('./clipo-layout')),
+  heron: lazy(() => import('./heron-layout')),
+  agentmail: lazy(() => import('./agentmail-layout')),
+}
+const referenceLayout = previewMode === 'clipo' || previewMode === 'heron' || previewMode === 'agentmail'
+  ? referenceLayouts[previewMode]
+  : undefined
+
+if (gridPreview) document.documentElement.dataset.experiment = 'grid'
+if (photoPreview) document.documentElement.dataset.experiment = 'photo'
+if (tunedPreview) {
+  const nav = previewParams.get('nav')
+  document.documentElement.dataset.tune = '1'
+  document.documentElement.dataset.nav = nav === 'boxed' || nav === 'minimal' ? nav : 'underline'
+  document.documentElement.dataset.tone = previewParams.get('tone') === 'dark' ? 'dark' : 'light'
+}
+
+
+type EventRead = {
+  id: string; sourceId: string; observedAt: string; evidenceUrl: string; eligibleForDecision?: boolean
+}
+type Decision = {id: string; eventId: string; status: string; action?: string; reason?: {code: string}}
+type Source = {id: string; kind: string; label?: string; authorId?: string; handle?: string; network?: string; address?: string; feedUrl?: string}
+type SourceHealth = {sourceId: string; freshness: string; lastErrorMessage?: string}
+type Health = {worker: {modules: {research: {details: {xTimelineConfigured?: boolean; supportedPoolsCount?: number}}}}}
+type Quote = {network: string; amountInBaseUnits: string; amountOutBaseUnits: string}
+type Quotes = {reference: Quote; saucerSwap: Quote}
+type Evidence = {
+  source: {url: string}
+  baseline: {action: string; reason: string; quotes?: Quotes}
+  finalQuotes?: Quotes
+  budgetStatus: string
+  researchPayment?: {network: string; txId: string; amountBaseUnits: string; asset: string}
+  swapReceipt?: {transactionId: string; actualOutBaseUnits: string; evidenceUrl: string}
+  hcs?: {topicId: string; sequence: string}
+}
+
+type APIResult<T> = {data?: T; loading: boolean; error?: string}
+
+function useAPI<T>(path: string, revision = 0): APIResult<T> {
+  const [result, setResult] = useState<APIResult<T>>({loading: true})
+  useEffect(() => {
+    const controller = new AbortController()
+    setResult({loading: true})
+    fetch('/api' + path, {signal: controller.signal}).then(async response => {
+      if (!response.ok) throw new Error(response.status === 404 ? 'Record not found.' : 'Could not load data.')
+      const data = await response.json() as T
+      if (!controller.signal.aborted) setResult({data, loading: false})
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setResult({loading: false, error: error instanceof Error ? error.message : 'Could not load data.'})
+    })
+    return () => { controller.abort(); }
+  }, [path, revision])
+  return result
+}
+
+function State<T>({result, children}: {result: APIResult<T>; children: (data: T) => ReactNode}) {
+  if (result.loading) return <WaitProgress label="Loading…"/>
+  if (!result.data) return <Empty error>{result.error}</Empty>
+  return children(result.data)
+}
+
+const groups = {
+  wallets: {title: 'Wallets', caption: 'Transfers and DEX swaps', kind: 'wallet', icon: Wallet},
+  x: {title: 'X', caption: 'Posts from accounts you follow', kind: 'x_profile', icon: AtSign},
+  news: {title: 'News', caption: 'Announcements from feeds', kind: 'official_feed', icon: Newspaper},
+}
+type Group = keyof typeof groups
+const groupKeys = Object.keys(groups) as Group[]
+const utc = new Intl.DateTimeFormat('en-GB', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC'})
+const date = (value: string) => utc.format(new Date(value)) + ' UTC'
+const statusLabels: Record<string, string> = {
+  CANDIDATE: 'Awaiting review', RESEARCH: 'Needs research', PENDING: 'Awaiting confirmation',
+  CONFIRMED: 'Trade confirmed', SKIPPED: 'Trade skipped',
+}
+const reasonLabels: Record<string, string> = {
+  MARKET_QUOTE_UNAVAILABLE: 'Market quote unavailable',
+  STALE_QUOTE: 'Quote was too old',
+  OPERATOR_PAUSED: 'Trading was paused',
+  RESEARCH_PAYMENT_FAILED: 'Research payment failed',
+  SWAP_FAILED: 'Swap failed',
+  SWAP_RESERVATION_REJECTED: 'Trade budget was unavailable',
+  RESEARCH_RESERVATION_REJECTED: 'Research budget was unavailable',
+}
+const labelReason = (code: string) => reasonLabels[code] ?? code.toLowerCase().replaceAll('_', ' ').replace(/^./, char => char.toUpperCase())
+const statusText = (decision?: Decision) => decision ? statusLabels[decision.status] ?? decision.status : 'Signal received'
+const detailLink = (kind: 'decisions' | 'events', id: string) => '#/' + kind + '/' + encodeURIComponent(id)
+
+function External({url, children}: {url: string; children: ReactNode}) {
+  if (!url.startsWith('https://')) return <>{children}</>
+  return <a className="external" href={url} target="_blank" rel="noreferrer">{children}<ArrowUpRight size={14}/></a>
+}
+
+function Fields({items}: {items: [string, ReactNode][]}) {
+  return <dl>{items.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+}
+
+function eventTitle(event: EventRead, source?: Source) {
+  try {
+    const url = new URL(event.evidenceUrl)
+    const slug = url.pathname.split('/').filter(Boolean).at(-1)
+    if (source?.kind === 'official_feed' && slug && /^[a-z0-9]+(?:-[a-z0-9]+){3,}$/i.test(slug)) {
+      return decodeURIComponent(slug).replaceAll('-', ' ').replace(/^./, char => char.toUpperCase())
+    }
+    return source?.label ?? url.hostname
+  } catch {
+    return source?.label ?? 'Observed signal'
+  }
+}
+
+function Watch({group}: {group?: Group}) {
+  const [adding, setAdding] = useState(false)
+  const launch = useRef<HTMLButtonElement>(null)
+  const [revision, setRevision] = useState(0)
+  const sources = useAPI<{sources: Source[]}>('/sources', revision)
+  const health = useAPI<Health>('/health')
+  const details = useAPI<{sources: SourceHealth[]}>('/sources/health', revision)
+  const research = health.data?.worker.modules.research.details
+  const getSources = (key: Group) => sources.data?.sources.filter(source => source.kind === groups[key].kind) ?? []
+  const poolCount = research?.supportedPoolsCount
+  const counts = (key: Group) => {
+    const count = sources.data ? getSources(key).length : undefined
+    if (count === undefined) return undefined
+    if (count === 0) return 'None set up'
+    return `${String(count)} configured`
+  }
+  if (!group && referenceLayout) {
+    const Layout = referenceLayout
+    return <Suspense fallback={<WaitProgress label="Loading layout…"/>}>
+      <Layout activityHref="#/activity" sources={groupKeys.map(key => ({
+        id: key,
+        title: groups[key].title,
+        caption: groups[key].caption,
+        status: counts(key),
+        href: '#/watch/' + key,
+      }))}/>
+    </Suspense>
+  }
+  if (!group) return <div className="watch-grid" aria-label="Signal sources">
+    {groupKeys.map(key => {
+      const {title, caption, icon: Icon} = groups[key]
+      const configured = counts(key)
+      const list = getSources(key)
+      return <a className="watch-card" key={key} href={'#/watch/' + key}>
+        <span className="source-icon"><Icon size={28} aria-hidden="true"/></span>
+        <span className="watch-card-copy"><strong>{title}</strong><small>{caption}</small></span>
+        <span className="watch-card-action">{list.length > 0 ? configured : sources.data ? sourceSetup[key].action : 'Open'}<ArrowUpRight size={17} aria-hidden="true"/></span>
+      </a>
+    })}
+  </div>
+  return <State result={sources}>{() => {
+    const list = getSources(group)
+    const Icon = groups[group].icon
+    const action = sourceSetup[group].action
+    return <div className="stack">
+      {group === 'x' && research?.xTimelineConfigured === false && list.length > 0 && <Empty>X monitoring is off.</Empty>}
+      <section className="source-setup">
+        <div className="source-setup-bar">
+          <span className="source-icon"><Icon size={21} aria-hidden="true"/></span>
+          {list.length === 0 && <span className="source-empty">{
+            {wallets: 'No wallets yet', x: 'No X accounts yet', news: 'No news feeds yet'}[group]
+          }</span>}
+          <button ref={launch} className="plain-button source-add" aria-controls="source-form" aria-expanded={adding}
+            aria-disabled={adding} onClick={() => { setAdding(true); }}><Plus size={16} aria-hidden="true"/>{action}</button>
+        </div>
+        <div id="source-form" className="source-form-reveal" data-open={adding} inert={!adding}>
+          <div className="source-form-clip">
+            <SourceSetup group={group} open={adding}
+              feedAdded={list.some(source => source.feedUrl?.replace(/\/$/, '') === coindeskFeed.slice(0, -1))}
+              onCancel={() => {
+                setAdding(false)
+                launch.current?.focus({preventScroll: true})
+              }} onAdded={() => {
+                setRevision(value => value + 1)
+                setAdding(false)
+              }}/>
+          </div>
+        </div>
+      </section>
+      {list.map(source => {
+          const state = details.data?.sources.find(item => item.sourceId === source.id)
+          const fields: [string, ReactNode][] = []
+          if (source.handle) fields.push(['Account', source.handle])
+          if (source.network) fields.push(['Blockchain', source.network === 'hedera-testnet' ? 'Hedera Testnet' : source.network])
+          if (source.address) fields.push(['Address', source.address])
+          if (source.feedUrl) fields.push(['Feed', <External url={source.feedUrl}>Open feed</External>])
+          if (state) fields.push(['Monitoring', state.freshness === 'fresh' ? 'Receiving updates' : state.freshness === 'stale' ? 'Updates delayed' : 'Waiting for updates'])
+          else if (details.data) fields.push(['Monitoring', group === 'x' && research?.xTimelineConfigured === false ? 'Off' : 'Waiting for first check'])
+          if (state?.freshness !== 'fresh' && state?.lastErrorMessage) fields.push(['Last error', state.lastErrorMessage])
+          return <Expandable key={source.id} title={source.label ?? source.handle ?? source.address ?? groups[group].title}>
+            {fields.length > 0 ? <Fields items={fields}/> : <Empty>Source details unavailable.</Empty>}
+          </Expandable>
+        })}
+      {group === 'wallets' && list.length > 0 && poolCount !== undefined && <Expandable title="DEX swap verification">
+        <Fields items={[[ 'Supported pools', poolCount ]]}/>
+      </Expandable>}
+    </div>
+  }}</State>
+}
+
+const filters = {all: 'All', review: 'To review', trades: 'Trades'} as const
+type Filter = keyof typeof filters
+function Activity({filter}: {filter: Filter}) {
+  const events = useAPI<{events: EventRead[]}>('/events')
+  const decisions = useAPI<{decisions: Decision[]}>('/decisions')
+  const sources = useAPI<{sources: Source[]}>('/sources')
+  return <div className="stack">
+    <Tabs label="Activity filter" variant="segmented" items={(Object.keys(filters) as Filter[]).map(key => ({
+      href: key === 'all' ? '#/activity' : '#/activity/' + key, label: filters[key], active: key === filter,
+    }))}/>
+    <State result={events}>{feed => <State result={decisions}>{published => {
+      const sourceById = new Map(sources.data?.sources.map(source => [source.id, source]))
+      const eventById = new Map(feed.events.map(event => [event.id, event]))
+      const withDecision = new Set(published.decisions.map(decision => decision.eventId))
+      const rows = [
+        ...published.decisions.map(decision => ({event: eventById.get(decision.eventId), decision, id: decision.id})),
+        ...feed.events.filter(event => !withDecision.has(event.id)).map(event => ({event, decision: undefined, id: event.id})),
+      ].filter(({decision}) => filter === 'all' || (filter === 'review'
+        ? decision?.status === 'CANDIDATE' || decision?.status === 'RESEARCH'
+        : decision?.status === 'CONFIRMED' || decision?.status === 'SKIPPED' || decision?.status === 'PENDING'))
+        .sort((a, b) => (b.event?.observedAt ?? '').localeCompare(a.event?.observedAt ?? ''))
+      if (!rows.length) return <Empty>{filter === 'review' ? 'Nothing to review.' : filter === 'trades' ? 'No trade outcomes yet.' : 'No signals yet.'}</Empty>
+      if (gridPreview) return <Suspense fallback={<WaitProgress label="Loading history…"/>}>
+        <GridHistory rows={rows.map(({event, decision, id}) => {
+          const source = event ? sourceById.get(event.sourceId) : undefined
+          return {
+            id,
+            href: detailLink(decision ? 'decisions' : 'events', id),
+            title: event ? eventTitle(event, source) : 'Market signal',
+            detail: decision?.reason ? labelReason(decision.reason.code) : source?.label,
+            status: statusText(decision),
+            ...(event ? {time: 'Seen ' + date(event.observedAt), timestamp: event.observedAt} : {}),
+          }
+        })}/>
+      </Suspense>
+      return <Timeline aria-label="Activity">
+        {rows.map(({event, decision, id}) => {
+          const source = event ? sourceById.get(event.sourceId) : undefined
+          return <TimelineItem key={id} tone={decision?.status.toLowerCase()}>
+            <a className="activity-row" href={detailLink(decision ? 'decisions' : 'events', id)}>
+              <div className="activity-copy"><strong>{event ? eventTitle(event, source) : 'Market signal'}</strong>
+                <small>{decision?.reason ? labelReason(decision.reason.code) : source && event && eventTitle(event, source) !== source.label ? source.label : null}</small></div>
+              <div className="activity-status"><span>{statusText(decision)}</span>
+                {event && <time dateTime={event.observedAt}>Seen {date(event.observedAt)}</time>}</div>
+            </a>
+          </TimelineItem>
+        })}
+      </Timeline>
+    }}</State>}</State>
+  </div>
+}
+
+function EventDetail({id}: {id: string}) {
+  const result = useAPI<{event: EventRead}>('/events/' + id)
+  const sources = useAPI<{sources: Source[]}>('/sources')
+  return <State result={result}>{({event}) => {
+    const source = sources.data?.sources.find(item => item.id === event.sourceId)
+    return <div className="stack">
+      <h2>{eventTitle(event, source)}</h2>
+      <Fields items={[
+        ['Seen', date(event.observedAt)],
+        ['Source', <External url={event.evidenceUrl}>{source?.label ?? 'Open original'}</External>],
+        ...(event.eligibleForDecision === false ? [['Review', 'Not eligible'] as [string, string]] : []),
+      ]}/>
+      <Expandable title="Record details"><Fields items={[[ 'Signal ID', event.id ], ['Source ID', event.sourceId]]}/></Expandable>
+    </div>
+  }}</State>
+}
+
+function ResearchPayment({payment}: {payment: NonNullable<Evidence['researchPayment']>}) {
+  const {network, txId, amountBaseUnits, asset} = payment
+  const hedera = /^hedera:(testnet|mainnet)$/.exec(network)
+  const mirrorId = txId.replace(/@(\d+)\./, '-$1-')
+  const url = hedera ? 'https://hashscan.io/' + hedera[1] + '/transaction/' + encodeURIComponent(mirrorId) : ''
+  return <><External url={url}>{txId}</External> · {amountBaseUnits} base units ({asset})</>
+}
+
+function CheckTrace({decision, evidence}: {decision: Decision; evidence?: Evidence}) {
+  const trigger = useAPI<{event: EventRead}>('/events/' + encodeURIComponent(decision.eventId))
+  const event = trigger.data?.event
+  const reason = decision.reason?.code
+  return <Timeline aria-label="Check trace">
+    <TimelineItem>
+      <div className="trace-step">
+        <h2>Signal</h2>
+        {event && <p>{eventTitle(event, event.sourceId.startsWith('src:feed:') ? {id: event.sourceId, kind: 'official_feed'} : undefined)}</p>}
+        <a href={detailLink('events', decision.eventId)}>View original signal</a>
+      </div>
+    </TimelineItem>
+    <TimelineItem tone={decision.status.toLowerCase()}>
+      <div className="trace-step">
+        <h2>{statusText(decision)}</h2>
+        {reason && <p>{labelReason(reason)}</p>}
+        {evidence?.swapReceipt && <External url={evidence.swapReceipt.evidenceUrl}>Open swap receipt</External>}
+      </div>
+    </TimelineItem>
+  </Timeline>
+}
+
+function DecisionDetail({id}: {id: string}) {
+  const result = useAPI<{decision: Decision; evidence?: Evidence}>('/decisions/' + id)
+  return <State result={result}>{({decision, evidence}) => <div className="stack trade-check">
+    <CheckTrace decision={decision} evidence={evidence}/>
+    {(evidence?.researchPayment || evidence?.swapReceipt) && <Expandable title="Receipts"><Fields items={[
+      ...(evidence.researchPayment ? [['Research payment', <ResearchPayment payment={evidence.researchPayment}/>] as [string, ReactNode]] : []),
+      ...(evidence.swapReceipt ? [['Swap', <External url={evidence.swapReceipt.evidenceUrl}>{evidence.swapReceipt.transactionId}</External>] as [string, ReactNode],
+        ['Actual output', `${evidence.swapReceipt.actualOutBaseUnits} base units`] as [string, string]] : []),
+    ]}/></Expandable>}
+    <Expandable title="Record details">
+      <Fields items={[
+        ['Decision ID', decision.id],
+        ...(decision.action ? [['Action', decision.action] as [string, string]] : []),
+        ...(evidence ? [
+          ['First assessment', labelReason(evidence.baseline.reason)],
+          ['Budget check', labelReason(evidence.budgetStatus)],
+          ...(evidence.hcs ? [['HCS', `${evidence.hcs.topicId} · #${evidence.hcs.sequence}`]] : []),
+        ] as [string, ReactNode][] : []),
+      ]}/>
+      {([['First quote', evidence?.baseline.quotes], ['Final quote', evidence?.finalQuotes]] as const).map(([label, quotes]) => quotes &&
+        <section key={label} className="quote"><h3>{label}</h3><Fields items={Object.entries(quotes).map(([venue, quote]) =>
+          [venue === 'reference' ? 'Uniswap reference' : 'SaucerSwap', `${quote.amountInBaseUnits} → ${quote.amountOutBaseUnits} base units · ${quote.network}`]
+        )}/></section>
+      )}
+    </Expandable>
+  </div>}</State>
+}
+
+function getRoute(): [string, string | undefined] {
+  const [route, id] = location.hash.slice(2).split('/');
+  return [route, id];
+}
+function App() {
+  const [[route, id], setRoute] = useState(getRoute)
+  useEffect(() => {
+    const sync = () => { setRoute(getRoute()); }
+    window.addEventListener('hashchange', sync)
+    return () => { window.removeEventListener('hashchange', sync); }
+  }, [])
+  const isActivity = ['activity', 'events', 'decisions'].includes(route)
+  const group = route === 'watch' ? groupKeys.find(key => key === id) : undefined
+  const detail = id && (route === 'events' || route === 'decisions')
+  const filter = route === 'activity' && (id === 'review' || id === 'trades') ? id : 'all'
+  const missingGridPage = gridPreview && Boolean(
+    (route && !['watch', 'activity', 'events', 'decisions'].includes(route))
+    || (route === 'watch' && id && !group)
+    || (route === 'activity' && id && id !== filter),
+  )
+  const watchHome = !isActivity && !group && !missingGridPage
+  const shaderHome = shaderPreview && watchHome
+  const labHome = componentLabPreview && watchHome
+  const mainClass = ['frame', photoPreview && watchHome && 'photo-home', tunedPreview && watchHome && 'tuned-home'].filter(Boolean).join(' ')
+  const title = detail ? (route === 'events' ? 'Signal' : 'Trade check') : isActivity ? 'Activity' : group ? groups[group].title : 'What we watch'
+  return <>
+    <a className="skip" href="#content" onClick={event => {
+      event.preventDefault()
+      document.getElementById('content')?.focus()
+    }}>Skip to content</a>
+    <header><div className="frame header">
+      <a className="brand" href="#/watch">{gridPreview
+        ? <Suspense fallback={<img src="/mark.svg" width="36" height="36" alt=""/>}><GridMark/></Suspense>
+        : <img src="/mark.svg" width="30" height="30" alt=""/>}Kantora</a>
+      <PrimaryNav items={[
+        {href: '#/watch', label: 'Watch', active: !isActivity},
+        {href: '#/activity', label: 'Activity', active: isActivity},
+      ]}/>
+    </div></header>
+    <main className={mainClass} id="content" tabIndex={-1}>
+      {photoPreview && watchHome && <div className="photo-backdrop" aria-hidden="true">
+        <img src="/kantora-watch-coast.webp" alt="" fetchPriority="high"/>
+      </div>}
+      {(group || detail) && <a className="back" href={group ? '#/watch' : '#/activity'}><ArrowLeft size={15}/>{group ? 'Watch' : 'Activity'}</a>}
+      {gridPreview && watchHome && !tunedPreview && <Suspense fallback={null}><GridAtmosphere/></Suspense>}
+      {tunedPreview && watchHome && shaderSetting && shaderSetting !== 'off' &&
+        <Suspense fallback={null}><TuneAtmosphere/></Suspense>}
+      {!missingGridPage && !shaderHome && !labHome && !(referenceLayout && watchHome) && <h1>{title}</h1>}
+      <div className="content" key={route + '/' + (id ?? '')}>
+        {labHome ? <Suspense fallback={<WaitProgress label="Loading lab…"/>}><ComponentLab/></Suspense>
+          : shaderHome ? <Suspense fallback={<WaitProgress label="Loading backgrounds…"/>}>
+          <ShaderLab><h1>{title}</h1><Watch/></ShaderLab>
+        </Suspense>
+          : missingGridPage ? <Suspense fallback={<WaitProgress label="Loading…"/>}><GridNotFound/></Suspense>
+          : detail ? route === 'events' ? <EventDetail id={id}/> : <DecisionDetail id={id}/>
+          : isActivity ? <Activity filter={filter}/> : <Watch group={group}/>}
+      </div>
+    </main>
+  </>
+}
+
+const root = document.getElementById('root')
+if (root) createRoot(root).render(<App/>)

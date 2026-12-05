@@ -3,6 +3,7 @@
 ## Staging endpoints
 
 - **Public HTTPS staging URL:** `https://kantora.ikodo.dev`
+- **Design comparison:** `https://kantora.ikodo.dev/design-review.html`. The built web app and comparison load at the same origin as the API. Existing API routes such as `/health` remain available. The web app uses their `/api/` aliases.
 - **Health check (read-only, unauthenticated):**
   ```sh
   curl -fsS https://kantora.ikodo.dev/health
@@ -33,8 +34,9 @@ docker compose up -d --build
 # 2. Run database migrations explicitly against staging PostgreSQL
 docker compose run --rm migrate
 
-# 3. Verify local health endpoint
+# 3. Verify local health and web entrypoint
 curl -fsS http://127.0.0.1:4100/health
+curl -fsS http://127.0.0.1:4100/design-review.html
 ```
 
 ## Hedera Testnet deployment & account provisioning (Issue #2)

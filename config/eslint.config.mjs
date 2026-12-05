@@ -4,7 +4,7 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import ts from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['**/dist/**', '**/coverage/**']),
+  globalIgnores(['**/dist/**', '**/coverage/**', 'apps/web/src/craftwork/**']),
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx,mts,cts}'],

@@ -1,0 +1,45 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./craftwork";
+@source "./lab-finance.tsx";
+@source "./lab-motion.tsx";
+@theme inline {
+  --color-background: var(--lab-surface);
+  --color-card: var(--lab-surface);
+  --color-foreground: var(--lab-ink);
+  --color-muted: var(--lab-muted);
+  --color-muted-foreground: var(--lab-quiet);
+  --color-border: var(--lab-line);
+  --color-input: var(--lab-line);
+  --color-primary: var(--lab-ink);
+  --color-primary-foreground: var(--lab-surface);
+  --color-accent: var(--lab-muted);
+  --color-accent-foreground: var(--lab-ink);
+  --color-ring: var(--lab-ink);
+  --color-ring-offset-background: var(--lab-surface);
+  --color-popover: var(--lab-surface);
+  --color-popover-foreground: var(--lab-ink);
+}
+:root {
+  --lab-surface: #fff;
+  --lab-ink: #171717;
+  --lab-muted: #eee;
+  --lab-quiet: #5a5a5a;
+  --lab-line: #ccc;
+}
+[data-tone=dark] {
+  --lab-surface: #202020;
+  --lab-ink: #f0f0f0;
+  --lab-muted: #303030;
+  --lab-quiet: #c4c4c4;
+  --lab-line: #555;
+}
+.component-lab { min-width: 0; }
+.component-lab-nav { display: flex; padding: 0 0 16px; }
+.component-lab-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.component-lab button { font-family: inherit; }
+.component-lab button:not(:disabled) { cursor: pointer; }
+.component-lab button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.component-lab img { max-width: 100%; }
+.component-lab canvas { display: block; }
+.component-lab-view { min-width: 0; }

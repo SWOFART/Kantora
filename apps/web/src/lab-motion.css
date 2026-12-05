@@ -1,0 +1,171 @@
+.lab-motion {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  color: var(--lab-ink);
+}
+
+.lab-motion-gallery,
+.lab-motion-text-panel {
+  background: var(--lab-surface);
+  border: 1px solid var(--lab-line);
+  min-width: 0;
+}
+
+.lab-motion-stage {
+  position: relative;
+  min-height: 280px;
+  height: clamp(280px, 42vw, 430px);
+  overflow: hidden;
+  isolation: isolate;
+  background: #171717;
+}
+
+.lab-motion-poster {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 64% 57%;
+}
+
+.lab-motion-stage[data-asset=mark] .lab-motion-poster {
+  object-fit: contain;
+  width: 125px;
+  margin-inline: auto;
+  filter: grayscale(1);
+}
+
+.lab-motion-stage .lab-motion-gallery-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+.lab-motion-gallery-controls,
+.lab-motion-gallery-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lab-motion-gallery-controls {
+  justify-content: space-between;
+  padding: 12px;
+}
+
+.lab-motion-picker { flex: 1 1 160px; max-width: 285px; }
+.lab-motion-picker .lab-motion-combo-trigger {
+  min-width: 0;
+  border-radius: 0;
+}
+
+.lab-motion-combo-popover { border-radius: 0; }
+
+.lab-motion-gallery-actions .plain-button,
+.lab-motion-gallery-actions .solid-button { gap: 6px; border-radius: 0; }
+
+.lab-motion-context {
+  color: var(--lab-quiet);
+  font-size: 13px;
+  margin: 0;
+  padding: 0 12px 12px;
+}
+
+.lab-motion-modal-backdrop {
+  background: #15151585;
+}
+
+.lab-motion-modal {
+  width: min(100%, 500px);
+  color: var(--lab-ink);
+  background: var(--lab-surface);
+}
+
+.lab-motion-modal img {
+  display: block;
+  width: 100%;
+  max-height: 65svh;
+  object-fit: cover;
+  border-radius: 0;
+}
+
+.lab-motion-modal img[data-asset=mark] {
+  object-fit: contain;
+  width: 115px;
+  margin: 45px auto 24px;
+}
+
+.lab-motion-modal-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0 0;
+}
+
+.lab-motion-modal-caption p { font-weight: 650; margin: 0; }
+
+.lab-motion-text {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lab-motion-text-panel {
+  padding: 14px;
+}
+
+.lab-motion-text-panel h2 {
+  font-size: 17px;
+  margin: 0 0 10px;
+}
+
+.lab-motion-scroll,
+.lab-motion-word-sample {
+  min-height: 140px;
+  background: var(--lab-muted);
+}
+
+.lab-motion-scroll {
+  height: 140px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 10px 13px 65px;
+}
+
+.lab-motion-scroll-cue {
+  color: var(--lab-quiet);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 125px;
+}
+
+.lab-motion-specimen {
+  font-size: clamp(18px, 3vw, 26px);
+  font-weight: 680;
+  letter-spacing: -.03em;
+  line-height: 1.16;
+  margin: 0;
+}
+
+.lab-motion-word-sample {
+  display: flex;
+  align-items: center;
+  padding: 13px;
+}
+
+.lab-motion-replay .plain-button { margin-top: 9px; border-radius: 0; }
+
+@media (max-width: 620px) {
+  .lab-motion-text { grid-template-columns: minmax(0, 1fr); }
+  .lab-motion-picker { flex-basis: 100%; max-width: none; }
+}
+.scroll-specimen { opacity: .58; transition: opacity 240ms ease-out; }
+.scroll-specimen[data-visible=true] { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .scroll-specimen { opacity: 1; transition: none; } }

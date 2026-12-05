@@ -1,0 +1,164 @@
+[data-tune] {
+  --tune-canvas: #f7f7f7;
+  --tune-paper: #fff;
+  --tune-hover: #ededed;
+  --tune-nav-border: #bdbdbd;
+}
+
+[data-tune][data-tone=dark] {
+  color-scheme: dark;
+  color: #f0f0f0;
+  background: #171717;
+  --canvas: #171717;
+  --line: #565656;
+  --muted: #bebebe;
+  --ink: #f3f3f3;
+  --tune-canvas: #171717;
+  --tune-paper: #222;
+  --tune-hover: #303030;
+  --tune-nav-border: #686868;
+}
+
+[data-tune] .header { --tune-nav-surface: var(--tune-paper); }
+
+[data-tune] body:has(.photo-home) .header {
+  --tune-nav-surface: #17171794;
+  --tune-nav-border: #ffffff65;
+}
+
+[data-tune][data-nav=boxed] .primary-nav { gap: clamp(7px, 1.4vw, 14px); }
+
+[data-tune][data-nav=boxed] .primary-nav a {
+  justify-content: center;
+  min-width: 76px;
+  padding-inline: 12px;
+  border: 1px solid var(--tune-nav-border);
+  background: var(--tune-nav-surface);
+}
+
+[data-tune][data-nav=boxed] .primary-nav a[aria-current=page] {
+  border-color: var(--nav-ink, var(--ink));
+  color: var(--tune-canvas);
+  background: var(--nav-ink, var(--ink));
+}
+
+[data-tune][data-nav=boxed] body:has(.photo-home) .primary-nav a[aria-current=page] {
+  color: #171717;
+}
+
+[data-tune][data-nav=boxed] .primary-nav a:not([aria-current]):hover {
+  border-color: var(--nav-ink, var(--ink));
+}
+
+[data-tune][data-nav=boxed] .primary-nav a::after { display: none; }
+
+[data-tune][data-nav=minimal] .primary-nav {
+  padding-inline-end: 4px;
+  gap: clamp(13px, 3vw, 24px);
+}
+
+[data-tune][data-nav=minimal] .primary-nav a {
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+[data-tune][data-nav=minimal] .primary-nav a[aria-current=page] {
+  font-weight: 700;
+}
+
+[data-tune][data-nav=minimal] .primary-nav a::after {
+  position: static;
+  flex: 0 0 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+[data-tune][data-nav=minimal] .primary-nav a[aria-current=page]::after {
+  background: currentColor;
+}
+
+[data-tune][data-nav=minimal] .primary-nav a:not([aria-current]):hover::after {
+  background: var(--nav-muted, var(--muted));
+}
+
+[data-tune] .tuned-home { position: relative; isolation: isolate; }
+
+[data-tune] .tune-atmosphere {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+  overflow: clip;
+  pointer-events: none;
+  border: 0;
+  background: transparent;
+  mask-image: linear-gradient(black 54%, transparent);
+}
+
+[data-tune] .photo-home .tune-atmosphere {
+  opacity: .31;
+  mix-blend-mode: soft-light;
+  mask-image: linear-gradient(black 55%, transparent 98%);
+}
+
+[data-tune][data-tone=dark] :is(header, .watch-card, .source-setup, [data-slot=timeline], [data-slot=expandable], [data-slot=empty], dl) {
+  border-color: var(--line);
+  background: var(--tune-paper);
+}
+
+[data-tune][data-tone=dark] :is(.watch-card:hover, .activity-row:hover, .plain-button:hover, .source-add[aria-expanded=true]) {
+  background: var(--tune-hover);
+}
+
+[data-tune][data-tone=dark][data-experiment=grid] :is(.watch-grid, .watch-card, .watch-card-action, .grid-history, .grid-history-item + .grid-history-item) {
+  border-color: var(--line);
+}
+
+[data-tune][data-tone=dark][data-experiment=grid] .watch-card-copy small { color: var(--muted); }
+
+[data-tune][data-tone=dark] :is(.grid-history-header, .grid-history-surface, .grid-history-item, .grid-history-swipe, .grid-copy) {
+  color: var(--ink);
+  background: var(--tune-paper);
+  border-color: var(--line);
+}
+
+[data-tune][data-tone=dark] :is(.grid-history-link:hover, .grid-copy:hover) { background: var(--tune-hover); }
+
+[data-tune][data-tone=dark] :is(.grid-mark, .plain-button, .setup-form input, .setup-form select, .skip:focus) {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--tune-paper);
+}
+
+[data-tune][data-tone=dark] .solid-button {
+  color: #171717;
+  border-color: #e4e4e4;
+  background: #e4e4e4;
+}
+
+[data-tune][data-tone=dark] .solid-button:hover { background: white; }
+[data-tune][data-tone=dark] [data-variant=segmented] { background: #303030; }
+
+[data-tune][data-tone=dark] [data-variant=segmented] a[aria-current] {
+  color: #171717;
+  background: #e4e4e4;
+}
+
+[data-tune][data-tone=dark] :focus-visible { outline-color: #f3f3f3; }
+[data-tune][data-tone=dark] [data-slot=progress] { background: #414141; }
+[data-tune][data-tone=dark] [data-slot=progress-indicator] { background: #e4e4e4; }
+
+[data-tune][data-experiment=photo] body:has(.photo-home) header { background: transparent; }
+[data-tune][data-experiment=photo] .photo-home .watch-card { border: 0; background: transparent; }
+[data-tune][data-experiment=photo] .photo-home .watch-card:hover { background: #ffffff20; }
+
+@media (max-width: 390px) {
+  [data-tune][data-nav=boxed] .primary-nav a { min-width: 61px; padding-inline: 8px; }
+}
+
+[data-tune][data-tone=dark][data-experiment=photo] .photo-backdrop img { filter: brightness(.79); }
+[data-tune][data-tone=dark][data-experiment=photo] .photo-home .watch-grid { background: #101010c2; }

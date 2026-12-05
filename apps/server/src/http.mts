@@ -5,6 +5,7 @@ import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-man
 import { TRADER_API_VERSION } from '../../../packages/contracts/src/event-decision-reads.mts';
 import { toEventReadProjection } from '../../../packages/contracts/src/events.mts';
 import { checkDatabaseHealth } from './db/pool.mts';
+import { writeWebAsset } from './http/web.mts';
 import type { AgentDirectory } from './identity/agent-directory.mts';
 import type { DurableIngestionStore } from './ingestion/event-store.mts';
 import type { TrustedSourceStore } from './ingestion/trusted-sources.mts';
@@ -252,8 +253,14 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? 'GET';
-    const rawUrl = req.url ?? '/';
+    const incomingUrl = req.url ?? '/';
+    const isApiAlias = incomingUrl.startsWith('/api/');
+    const rawUrl = isApiAlias ? incomingUrl.slice('/api'.length) : incomingUrl;
     const pathname = (rawUrl.split('?')[0] ?? '/').replace(/\/+$/, '') || '/';
+
+    if (!isApiAlias && (method === 'GET' || method === 'HEAD') && await writeWebAsset(res, method, pathname)) {
+      return;
+    }
 
     if (options.sourceRoutes !== undefined && isDelegatedResearchPath(pathname)
       && (method === 'GET' || method === 'HEAD' || method === 'POST')) {
