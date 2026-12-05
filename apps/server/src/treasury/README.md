@@ -6,16 +6,16 @@
 
 `initializeFunding` records verified initial balances, policy limits and purchase-slot limits once per payer. `stage` checks both the payer's durable pause and the runtime pause before saving a pending transaction ID. The signer must enforce the current pause at the signing boundary. Retry through `listPending` and reconcile the original transaction ID. An unknown outcome keeps the funds and any purchase slot held.
 
-The fixture tests exercise the rules with simulated balances and receipts. The worker reports the Trader funding and pause status. Live signing and restart drills for staged payments and swaps still depend on funded testnet accounts and the signing adapters. [Runtime #1](https://github.com/SWOFART/Kantora/issues/1) · [Testnet provisioning #2](https://github.com/SWOFART/Kantora/issues/2)
+The fixture tests exercise the rules with simulated balances and receipts. After restart, `/health` can report the last completed cycle from PostgreSQL while the new worker is still on its first cycle. Treasury reports active commitments after the current top-up cycle. Live signing and restart drills on Hedera Testnet require funded accounts and the configured signers. [Testnet provisioning #2](https://github.com/SWOFART/Kantora/issues/2)
 
 ```sh
 node --test apps/server/test/treasury-reservations.test.mjs
 ```
 
-Set `KANTORA_TREASURY_TEST_DATABASE_URL` to a disposable PostgreSQL instance to
-run the concurrency and reconnect test. It creates and removes an isolated
-schema.
+Set `KANTORA_TREASURY_TEST_DATABASE_URL` to a disposable PostgreSQL instance to run the concurrency and restart checks. Each check creates and removes an isolated schema.
 
 ```sh
-pnpm --filter @kantora/server exec node --test test/treasury-postgres.test.mjs
+pnpm --filter @kantora/server exec node --test test/treasury-postgres.test.mjs test/settlement-restart.test.mjs
 ```
+
+The [#15](https://github.com/SWOFART/Kantora/issues/15) restart check reconnects to PostgreSQL with an unresolved research payment, swap and signed top-up. It serves controlled Mirror Node responses for the original transaction IDs and verifies the absence of a second broadcast, exact fees and balance changes, missing-signature expiry and the public cycle timestamp.

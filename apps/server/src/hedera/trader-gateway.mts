@@ -257,6 +257,13 @@ export function createHederaTraderGateway(deps: {
       }
       const deadline = Math.floor(Date.parse(intent.deadline) / 1000) * 1000;
       if (!Number.isFinite(deadline) || deadline <= now().getTime()) {
+        const reservationKey = swapKey(intent);
+        let held = await treasury.read(reservationKey);
+        if (held?.status === 'RESERVED') {
+          await treasury.releaseUnstaged(reservationKey, now());
+          held = await treasury.read(reservationKey);
+        }
+        if (held?.status === 'PENDING' || held?.status === 'CONFIRMED') return verifySwap(intent);
         return { status: 'FAILED', reason: 'SWAP_DEADLINE_EXPIRED' };
       }
       const amount = BigInt(readPositiveBaseUnits(intent.quote.amountInBaseUnits, 'swap input'));

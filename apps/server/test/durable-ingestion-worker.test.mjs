@@ -47,6 +47,9 @@ function createFakePool(getEventCount) {
       if (sql.includes('ingested_events')) {
         return { rows: [{ count: String(getEventCount()) }] };
       }
+      if (sql.includes('SELECT completed_at FROM worker_cycles')) {
+        return { rows: [] };
+      }
       return { rows: [{ count: '0' }] };
     },
   };

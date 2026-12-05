@@ -6,6 +6,7 @@ export function createTreasuryModule(topUps?: { runCycle(): Promise<number> }): 
   return {
     name: 'treasury',
     async tick(context: ModuleTickContext): Promise<ModuleStatus> {
+      const topUpsCompleted = await topUps?.runCycle() ?? 0;
       const result = await context.pool.query<{ count: string }>(
         "SELECT COUNT(*)::text AS count FROM treasury_intents WHERE status IN ('reserved', 'pending')",
       );
@@ -15,7 +16,6 @@ export function createTreasuryModule(topUps?: { runCycle(): Promise<number> }): 
         : await new PostgresTreasuryStore(createPgTransactionalClient(context.pool))
           .readPause({ network: 'hedera-testnet', payer });
       const operatorPaused = context.operatorPaused || pause === true;
-      const topUpsCompleted = await topUps?.runCycle() ?? 0;
       return {
         name: 'treasury',
         state: operatorPaused ? 'paused' : 'ready',
