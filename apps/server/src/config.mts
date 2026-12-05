@@ -20,6 +20,7 @@ export interface ServerConfig {
   ownerApiToken?: string;
   manifestPath: string;
   hederaManifest: HederaDeploymentManifest;
+  tradingConfigPath?: string;
 }
 
 function readIntEnv(name: string, fallback: number, min: number, max: number): number {
@@ -100,5 +101,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     ownerApiToken,
     manifestPath,
     hederaManifest,
+    tradingConfigPath: process.env.KANTORA_TRADER_CONFIG_PATH?.trim()
+      ? resolve(repoRoot, process.env.KANTORA_TRADER_CONFIG_PATH.trim()) : undefined,
   };
 }

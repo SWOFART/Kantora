@@ -1,10 +1,12 @@
 import type {
   CandidateDecisionRead,
   DecisionIdentity,
+  DecisionEvidence,
   DecisionRead,
 } from '../../../../packages/contracts/src/event-decision-reads.mts';
 import { tradingEligibleOutcomes } from '../../../../packages/contracts/src/events.mts';
 import { DECISION_ID_PREFIX } from '../trader/decision-candidates.mts';
+import { projectDecisionEvidence } from '../trader/decision-evidence.mts';
 import type { PaidDecisionStore, PaidTradeRecord } from '../trader/paid-research-trader.mts';
 import type { SqlQueryExecutor } from './postgres-stores.mts';
 
@@ -21,11 +23,16 @@ interface RecordRow {
 interface PublishedDecisionRow extends DecisionRow {
   phase: PaidTradeRecord['phase'] | null;
   payload: PaidTradeRecord | null;
+  hcs_topic?: string | null;
+  hcs_sequence?: string | null;
+  hcs_digest?: string | null;
+  hcs_tx?: string | null;
 }
 
 export interface PublishedDecisionReader {
   listPublished(): Promise<readonly DecisionRead[]>;
   getPublished(decisionId: string): Promise<DecisionRead | undefined>;
+  getEvidence?(decisionId: string): Promise<DecisionEvidence | undefined>;
 }
 
 function publicDecision(row: PublishedDecisionRow): DecisionRead {
@@ -84,6 +91,35 @@ export class PostgresTraderDecisionStore implements PaidDecisionStore, Published
     );
     const row = rows.at(0);
     return row === undefined ? undefined : publicDecision(row);
+  }
+
+  async getEvidence(decisionId: string): Promise<DecisionEvidence | undefined> {
+    const { rows } = await this.#db.query<PublishedDecisionRow>(
+      `SELECT d.payload, a.topic_id AS hcs_topic, a.sequence_number AS hcs_sequence, a.digest AS hcs_digest, a.tx_id AS hcs_tx
+       FROM trader_decisions d
+       JOIN ingested_events e ON e.id = d.event_id AND e.data_source = d.data_source
+       LEFT JOIN trader_attestations a ON a.decision_id = d.id AND a.state = 'confirmed'
+       WHERE d.data_source = 'live' AND d.id = $1`, [decisionId],
+    );
+    const row = rows.at(0);
+    if (row === undefined || row.payload === null) return undefined;
+    const evidence = projectDecisionEvidence(row.payload);
+    if (row.hcs_topic && row.hcs_sequence && row.hcs_digest && row.hcs_tx) {
+      evidence.hcs = { topicId: row.hcs_topic, sequence: row.hcs_sequence, digest: row.hcs_digest, transactionId: row.hcs_tx };
+    }
+    return evidence;
+  }
+
+  async listRunnableEvents(mode: 'recover' | 'evaluate'): Promise<readonly string[]> {
+    const phases = mode === 'recover' ? ['RESEARCH_PENDING', 'SWAP_PENDING'] : ['BASELINE', 'RESEARCH_PAID'];
+    const { rows } = await this.#db.query<{ event_id: string }>(
+      `SELECT d.event_id FROM trader_decisions d
+       JOIN ingested_events e ON e.id = d.event_id AND e.data_source = d.data_source
+       WHERE d.data_source = 'live' AND (d.phase = ANY($1::text[]) OR ($2 AND d.phase IS NULL))
+       ORDER BY e.observed_at, d.id LIMIT 8`,
+      [phases, mode === 'evaluate'],
+    );
+    return rows.map(({ event_id }) => event_id);
   }
 
   async insertOrGetCandidate(candidate: CandidateDecisionRead): Promise<DecisionIdentity> {

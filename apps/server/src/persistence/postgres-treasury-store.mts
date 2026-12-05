@@ -6,8 +6,10 @@ import {
 } from '../treasury/reservations.mts';
 import type { SqlQueryExecutor, TransactionalSqlClient } from './postgres-stores.mts';
 
-type Scope = Pick<TreasurySnapshot, 'network' | 'payer'>;
-type IntentKey = Scope & Pick<TreasuryIntent, 'operation' | 'idempotencyKey'>;
+export type TreasuryScope = Pick<TreasurySnapshot, 'network' | 'payer'>;
+export type TreasuryIntentKey = TreasuryScope & Pick<TreasuryIntent, 'operation' | 'idempotencyKey'>;
+type Scope = TreasuryScope;
+type IntentKey = TreasuryIntentKey;
 type Funding = Omit<TreasurySnapshot, 'reservations'>;
 
 interface IntentRow {
@@ -78,6 +80,23 @@ function readReservation(row: IntentRow): TreasuryReservation {
   throw new Error('Treasury intent has an incomplete settlement state');
 }
 
+function operationSpend(reservations: readonly TreasuryReservation[], intent: TreasuryIntent, now: Date): bigint {
+  const day = now.toISOString().slice(0, 10);
+  let spent = 0n;
+  for (const recorded of reservations) {
+    if (recorded.intent.operation !== intent.operation) continue;
+    const sameAsset = recorded.intent.asset === intent.asset;
+    const sameFeeAsset = recorded.intent.feeAsset === intent.asset;
+    if (recorded.status === 'PENDING' || recorded.status === 'RESERVED') {
+      spent += (sameAsset ? recorded.intent.amount : 0n) + (sameFeeAsset ? recorded.intent.expectedFee : 0n);
+    } else if (recorded.settledAt.startsWith(day)) {
+      spent += (recorded.status === 'CONFIRMED' && sameAsset ? recorded.actualAmount : 0n)
+        + (sameFeeAsset ? recorded.actualFee : 0n);
+    }
+  }
+  return spent;
+}
+
 async function lockFunding(tx: SqlQueryExecutor, scope: Scope): Promise<boolean> {
   const { rows } = await tx.query<{ operator_paused: boolean }>(
     'SELECT operator_paused FROM treasury_funding_scopes WHERE network = $1 AND payer = $2 FOR UPDATE',
@@ -137,7 +156,7 @@ export class PostgresTreasuryStore {
     });
   }
 
-  async reserve(intent: TreasuryIntent, now: Date): Promise<ReservationResult> {
+  async reserve(intent: TreasuryIntent, now: Date, operationDailyCap?: bigint): Promise<ReservationResult> {
     return this.#db.withTransaction(async (tx) => {
       await lockFunding(tx, intent);
       const params = scopeParams(intent);
@@ -163,16 +182,21 @@ export class PostgresTreasuryStore {
         perActionLimit: BigInt(row.per_action_limit),
         dailyLimit: BigInt(row.daily_limit),
       }]));
+      const reservations = entries.rows.map(readReservation);
       const result = reserveIntent({
         network: intent.network,
         payer: intent.payer,
         assets,
         purchaseSlotLimits: new Map(slots.rows.map(({ scope_id, slot_limit }) => [scope_id, slot_limit])),
-        reservations: entries.rows.map(readReservation),
+        reservations,
       }, intent, now);
       if (result.status !== 'CREATED') return result;
       if (!assets.has(intent.feeAsset)) {
         return { status: 'REJECTED', reason: 'ASSET_BUDGET_MISSING', asset: intent.feeAsset };
+      }
+      const expectedDebit = intent.amount + (intent.asset === intent.feeAsset ? intent.expectedFee : 0n);
+      if (operationDailyCap !== undefined && operationSpend(reservations, intent, now) + expectedDebit > operationDailyCap) {
+        return { status: 'REJECTED', reason: 'DAILY_LIMIT', asset: intent.asset };
       }
 
       const id = await sha256Hex(canonicalizeJson([...params, intent.operation, intent.idempotencyKey]));
@@ -228,6 +252,49 @@ export class PostgresTreasuryStore {
       scopeParams(scope),
     );
     return rows.map(readReservation);
+  }
+
+  async read(key: IntentKey): Promise<TreasuryReservation | undefined> {
+    const { rows } = await this.#db.query<IntentRow>(
+      `SELECT * FROM treasury_intents WHERE network = $1 AND payer = $2
+       AND operation = $3 AND idempotency_key = $4`,
+      [...scopeParams(key), key.operation, key.idempotencyKey],
+    );
+    const row = rows.at(0);
+    return row === undefined ? undefined : readReservation(row);
+  }
+
+  async readCapacity(scope: Scope, asset: string): Promise<{ balance: bigint; perActionLimit: bigint }> {
+    const { rows } = await this.#db.query<{ available: string; per_action_limit: string }>(
+      `SELECT b.per_action_limit::text,
+         GREATEST(b.confirmed_balance - b.fee_reserve - COALESCE((
+           SELECT SUM(
+             CASE WHEN i.asset = b.asset THEN i.reserved_amount_base_units::numeric ELSE 0 END
+             + CASE WHEN i.fee_asset = b.asset THEN i.expected_fee_base_units::numeric ELSE 0 END
+           ) FROM treasury_intents i
+           WHERE i.network = b.network AND i.payer = b.payer AND i.status IN ('reserved', 'pending')
+         ), 0), 0)::text AS available
+       FROM treasury_asset_budgets b WHERE b.network = $1 AND b.payer = $2 AND b.asset = $3`,
+      [...scopeParams(scope), asset],
+    );
+    const row = rows.at(0);
+    if (row === undefined) return { balance: 0n, perActionLimit: 0n };
+    return { balance: BigInt(row.available), perActionLimit: BigInt(row.per_action_limit) };
+  }
+
+  async signWhileAllowed<T>(
+    key: IntentKey,
+    transactionId: string,
+    runtimePaused: () => boolean,
+    sign: () => Promise<T>,
+  ): Promise<{ status: 'SIGNED'; signed: T } | { status: 'PAUSED' | 'NOT_PENDING' }> {
+    return this.#db.withTransaction(async (tx) => {
+      const paused = await lockFunding(tx, key);
+      if (paused || runtimePaused()) return { status: 'PAUSED' };
+      const row = await findReservation(tx, key);
+      if (row.status !== 'pending' || row.tx_id !== transactionId) return { status: 'NOT_PENDING' };
+      return { status: 'SIGNED', signed: await sign() };
+    });
   }
 
   async reconcile(key: IntentKey, outcome: SettlementOutcome): Promise<TreasuryReservation> {

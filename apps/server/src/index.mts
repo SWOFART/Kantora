@@ -5,6 +5,7 @@ import { createDbPool, createPgTransactionalClient } from './db/pool.mts';
 import { createKantoraHttpServer } from './http.mts';
 import { createOwnerAuthResolver } from './http/owner-auth.mts';
 import { createResearchHttpHandler } from './http/research-routes.mts';
+import { createXApiClient } from './ingestion/x-client.mts';
 import {
   bootstrapConfiguredLiveSources,
   createDurableIngestionRunner,
@@ -17,6 +18,8 @@ import {
   PostgresTrustedSourceStore,
 } from './persistence/postgres-stores.mts';
 import { PostgresTraderDecisionStore } from './persistence/postgres-trader-store.mts';
+import { loadTradingRuntimeConfig } from './trader/runtime-config.mts';
+import { createTradingRuntime } from './trader/runtime.mts';
 import { createKantoraWorker } from './worker.mts';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +32,24 @@ async function start(): Promise<void> {
   const trustedSources = new PostgresTrustedSourceStore(dbClient);
   const ingestionStore = new PostgresDurableIngestionStore(dbClient);
   const decisions = new PostgresTraderDecisionStore(dbClient);
+  const ownerAuth = createOwnerAuthResolver(config.ownerApiToken);
+  const traderKey = process.env.HEDERA_TRADER_PRIVATE_KEY;
+  const researchKey = process.env.KANTORA_RESEARCH_SIGNING_KEY_PKCS8;
+  const xToken = process.env.X_API_BEARER_TOKEN;
+  const xClient = xToken ? createXApiClient({ bearerToken: xToken }) : undefined;
+  let trading: Awaited<ReturnType<typeof createTradingRuntime>> | undefined;
+  if (config.tradingConfigPath && config.hederaManifest.accountsProvisioned && traderKey && researchKey) {
+    try {
+      trading = await createTradingRuntime({
+        settings: loadTradingRuntimeConfig(config.tradingConfigPath, config.hederaManifest),
+        db: dbClient, manifest: config.hederaManifest, events: ingestionStore, decisions,
+        traderPrivateKey: traderKey, researchPrivateKey: researchKey, paused: () => config.operatorPaused,
+        rhizoKey: process.env.RHIZO_API_KEY, benefitToken: process.env.KANTORA_BENEFIT_API_TOKEN,
+      });
+    } catch {
+      console.error(JSON.stringify({ event: 'trading_init_unavailable' }));
+    }
+  }
 
   try {
     const seeded = await bootstrapConfiguredLiveSources({
@@ -53,6 +74,7 @@ async function start(): Promise<void> {
     ingestionStore,
     mirrorBaseUrl: config.hederaManifest.mirrorNodeUrl,
     fetchTimeoutMs: config.ingestionFetchTimeoutMs,
+    fetchXTimeline: xClient === undefined ? undefined : (userId, params) => xClient.fetchUserTimeline(userId, params),
   });
 
   const worker = createKantoraWorker({
@@ -62,7 +84,7 @@ async function start(): Promise<void> {
     operatorPaused: config.operatorPaused,
     modules: [
       createResearchModule({ ingestionRunner }),
-      createTraderModule(decisions),
+      createTraderModule(decisions, trading),
       createTreasuryModule(),
     ],
   });
@@ -79,8 +101,12 @@ async function start(): Promise<void> {
       ingestionStore,
       trustedSources,
       liveSourcesOnly: true,
-      resolveAuthContext: createOwnerAuthResolver(config.ownerApiToken),
+      resolveAuthContext: ownerAuth,
     }),
+    ...(trading === undefined ? {} : { researchRoutes: createResearchHttpHandler({
+      ingestionStore, trustedSources, liveSourcesOnly: true, ownerOnlyPurchases: true,
+      resolveAuthContext: ownerAuth, x402Service: trading.x402, keyRing: trading.keyRing,
+    }) }),
     sourceStaleThresholdMs: config.sourceStaleThresholdMs,
   });
 
@@ -112,6 +138,7 @@ async function start(): Promise<void> {
     console.log(JSON.stringify({ event: 'kantora_server_stopping', signal }));
     worker.stop();
     server.close(() => {
+      trading?.close();
       void pool.end().finally(() => {
         process.exit(0);
       });

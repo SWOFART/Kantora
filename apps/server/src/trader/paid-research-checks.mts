@@ -24,13 +24,17 @@ export interface ResearchPolicy extends Omit<BuyerOfferPolicy, 'now'> {
   issuerId: string;
   topic: string;
   remainingBudgetBaseUnits: string;
+  publicationPermission?: boolean;
 }
 
 export function matchesMarketAsset(asset: EventAssetRef, market: TradingMarket): boolean {
   const route = market.saucerSwap;
   const target = market.direction === 'BUY' ? route.output : route.input;
+  const normalize = (value: string) => /^0\.0\.[1-9]\d*$/.test(value)
+    ? '0x' + BigInt(value.slice(4)).toString(16).padStart(40, '0')
+    : normalizeChainAddress(value);
   return asset.network === route.network && asset.address !== undefined
-    && normalizeChainAddress(asset.address) === normalizeChainAddress(target.address)
+    && normalize(asset.address) === normalize(target.address)
     && (asset.decimals === undefined || asset.decimals === target.decimals);
 }
 

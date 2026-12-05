@@ -10,6 +10,7 @@ import {
   type RecordDataSource,
 } from '../../../../packages/contracts/src/canonical-json.mts';
 import {
+  parseDirectXTokenPost,
   parseKantoraEvent,
   type KantoraEvent,
 } from '../../../../packages/contracts/src/events.mts';
@@ -404,6 +405,17 @@ export class PostgresDurableIngestionStore implements DurableIngestionStore {
         if (existingRow !== undefined) {
           duplicates.push(parseKantoraEvent(parseJsonColumn(existingRow.payload)));
         }
+      }
+
+      for (const raw of input.directTokenPosts ?? []) {
+        const post = parseDirectXTokenPost(raw);
+        if (post.dataSource !== 'live') continue;
+        if (post.sourceId !== sourceId) throw new TypeError('Direct post does not match the ingestion source');
+        await tx.query(
+          `INSERT INTO direct_x_decisions (id, author_id, observed_at, post)
+           VALUES ($1, $2, $3::timestamptz, $4::jsonb) ON CONFLICT (id) DO NOTHING`,
+          [post.deduplicationKey, post.authorId, post.observedAt, JSON.stringify(post)],
+        );
       }
 
       const cursorRes = await tx.query<{ cursor: string | null }>(

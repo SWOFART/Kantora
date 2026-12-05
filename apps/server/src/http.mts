@@ -48,6 +48,7 @@ export interface HttpServerOptions {
   ingestionStore?: DurableIngestionStore;
   decisions?: PublishedDecisionReader;
   sourceRoutes?: (request: Request) => Promise<Response>;
+  researchRoutes?: (request: Request) => Promise<Response>;
   sourceStaleThresholdMs?: number;
   nowMs?: () => number;
   version?: string;
@@ -170,14 +171,16 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
     const rawUrl = req.url ?? '/';
     const pathname = (rawUrl.split('?')[0] ?? '/').replace(/\/+$/, '') || '/';
 
-    if (options.sourceRoutes !== undefined && sourcePaths.has(pathname)
+    const connectedRoute = sourcePaths.has(pathname) ? options.sourceRoutes
+      : pathname.startsWith('/research/') ? options.researchRoutes : undefined;
+    if (connectedRoute !== undefined
       && (method === 'GET' || method === 'HEAD' || method === 'POST')) {
       const request = await sourceRequest(req, rawUrl, method);
       if (request === undefined) {
         writeJson(res, 413, { error: 'request_too_large' });
         return;
       }
-      const response = await options.sourceRoutes(request);
+      const response = await connectedRoute(request);
       res.writeHead(response.status, {
         ...Object.fromEntries(response.headers),
         'cache-control': 'no-store',
@@ -257,7 +260,8 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
       if (detail[1] === 'decisions' && options.decisions !== undefined) {
         const decision = await options.decisions.getPublished(id);
         if (decision !== undefined) {
-          writeRead(res, method, 200, { decision });
+          const evidence = await options.decisions.getEvidence?.(id);
+          writeRead(res, method, 200, { decision, ...(evidence === undefined ? {} : { evidence }) });
           return;
         }
       }

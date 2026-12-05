@@ -29,6 +29,9 @@ export interface TradeQuote {
   amountInBaseUnits: string;
   amountOutBaseUnits: string;
   observedAt: string;
+  blockNumber?: string;
+  poolFeePips?: number;
+  gasEstimate?: string;
   fee: { asset: string; amountBaseUnits: string };
 }
 

@@ -51,7 +51,7 @@ interface Baseline {
   quotes?: MarketQuotes;
 }
 
-interface ResearchOrder extends Omit<ResearchSignalPurchaseRequest, 'paymentProof'> {
+export interface ResearchOrder extends Omit<ResearchSignalPurchaseRequest, 'paymentProof'> {
   offer: ResearchSignalOffer;
 }
 
@@ -76,7 +76,7 @@ interface Evaluation {
   estimate?: BenefitEstimate;
 }
 
-interface SwapIntent {
+export interface SwapIntent {
   decisionId: string;
   transactionId: string;
   quote: MarketQuotes['saucerSwap'];
@@ -87,17 +87,23 @@ interface SwapIntent {
 
 interface SwapReceipt {
   transactionId: string;
+  settledAt?: string;
+  actualInBaseUnits?: string;
   actualOutBaseUnits: string;
   fee: { asset: string; amountBaseUnits: string };
   evidenceUrl: string;
 }
 
-type SwapOutcome =
+export type SwapOutcome =
   | { status: 'UNKNOWN' }
   | { status: 'FAILED'; reason?: 'SWAP_FAILED' | 'SWAP_RESERVATION_REJECTED' | 'OPERATOR_PAUSED' }
   | { status: 'CONFIRMED'; receipt: SwapReceipt };
 
-export type PaidTradeRecord = { decision: DecisionIdentity; baseline: Baseline } & (
+export type PaidTradeRecord = {
+  decision: DecisionIdentity;
+  baseline: Baseline;
+  researchPublication?: { permitted: boolean; verifiedSignal?: SignedResearchSignal };
+} & (
   | { phase: 'BASELINE' }
   | { phase: 'RESEARCH_PENDING'; order: ResearchOrder }
   | {
@@ -207,6 +213,7 @@ async function skip(
     result: { action: 'SKIP', reason },
     ...('researchReceipt' in record ? { researchReceipt: record.researchReceipt } : {}),
     ...('intent' in record ? { intent: record.intent } : {}),
+    researchPublication: record.researchPublication,
     evaluation,
   })).record;
 }
@@ -239,6 +246,7 @@ async function resolvePurchase(
   }
   return (await adapters.decisions.save(record.phase, {
     decision, baseline, order, researchReceipt, signal: outcome.response.signal, phase: 'RESEARCH_PAID',
+    researchPublication: { permitted: order.publicationPermission && outcome.response.publicationPermission },
   })).record;
 }
 
@@ -289,6 +297,9 @@ async function evaluateTrade(
     adapters.research.resolveTrustedKey, adapters.now());
   if (!checked.allowed) {
     return skip(record, checked.reason, adapters);
+  }
+  if (record.researchPublication?.permitted === true) {
+    record = { ...record, researchPublication: { permitted: true, verifiedSignal: checked.signal } };
   }
 
   const budget = await adapters.swap.sizeLimits(input.market);
@@ -349,6 +360,7 @@ async function evaluateTrade(
   };
   const staged = await adapters.decisions.save(record.phase, {
     decision, baseline, evaluation, researchReceipt, intent, phase: 'SWAP_PENDING',
+    researchPublication: record.researchPublication,
   });
   return staged.saved && staged.record.phase === 'SWAP_PENDING'
     ? resolveSwap(staged.record, adapters, true)
@@ -417,7 +429,7 @@ export async function runPaidResearchTrade(
       offerId: check.offer.offerId,
       buyer: baseline.input.research.buyer,
       idempotencyKey: `research:${decision.id}`,
-      publicationPermission: false,
+      publicationPermission: baseline.input.research.publicationPermission === true,
     };
     const order: ResearchOrder = {
       ...terms,

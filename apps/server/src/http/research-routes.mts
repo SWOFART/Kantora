@@ -24,6 +24,7 @@ export interface ResearchHttpDependencies {
   x402Service?: ResearchX402Service;
   keyRing?: ResearchKeyRing;
   liveSourcesOnly?: boolean;
+  ownerOnlyPurchases?: boolean;
   resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
 }
 
@@ -221,6 +222,7 @@ export function createResearchHttpHandler(
 
       // --- x402 Paid Research Signal Purchase route ---
       if (method === 'POST' && pathname === '/research/signals' && deps.x402Service !== undefined) {
+        if (deps.ownerOnlyPurchases === true) await requireOwner(request);
         const body = await parseJsonBody(request);
         const idempotencyKeyHeader = request.headers.get('idempotency-key');
         const idempotencyKey =

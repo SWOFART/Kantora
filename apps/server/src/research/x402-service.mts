@@ -158,12 +158,22 @@ export class ResearchX402Service {
     return this.#offers.get(offerId)?.offer;
   }
 
+  retainOffer(offerInput: ResearchSignalOffer, eventInput: KantoraEvent): void {
+    const event = parseKantoraEvent(eventInput);
+    const offer = parseResearchSignalOffer(offerInput);
+    if (offer.eventId !== event.id || offer.dataSource !== event.dataSource || offer.issuerId !== this.#keyRing.issuerId) {
+      throw new TypeError('Stored research offer does not match the event or issuer');
+    }
+    this.#offers.set(offer.offerId, { offer, event });
+  }
+
   listOffers(): readonly ResearchSignalOffer[] {
     return Array.from(this.#offers.values(), (entry) => entry.offer);
   }
 
   async handlePurchaseRequest(
     request: ResearchSignalPurchaseRequest,
+    options: { recoverVerifiedPayment?: boolean } = {},
   ): Promise<ResearchPurchaseHttpResult> {
     let offerId: string;
     let buyer: string;
@@ -254,7 +264,8 @@ export class ResearchX402Service {
     }
 
     const nowIso = readIsoUtcTimestamp(this.#now(), 'now');
-    if (Date.parse(nowIso) >= Date.parse(storedOffer.offer.expiresAt)) {
+    if (Date.parse(nowIso) >= Date.parse(storedOffer.offer.expiresAt)
+      && !(options.recoverVerifiedPayment === true && request.paymentProof !== undefined)) {
       return {
         status: 410,
         code: 'OFFER_EXPIRED',
@@ -308,6 +319,7 @@ export class ResearchX402Service {
         receipt.asset !== offer.paymentAsset ||
         receipt.network !== offer.network ||
         BigInt(receipt.amountBaseUnits) < BigInt(offer.priceBaseUnits)
+        || Date.parse(receipt.settledAt) >= Date.parse(offer.expiresAt)
       ) {
         throw new Error('Settled payment receipt does not satisfy the offer terms');
       }
