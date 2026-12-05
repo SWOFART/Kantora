@@ -166,6 +166,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   const trustedSources = new InMemoryTrustedSourceStore();
   const ingestionStore = new InMemoryDurableIngestionStore();
   const server = createKantoraHttpServer({
+    stagingUrl: 'https://kantora.ikodo.dev',
     trustedSources,
     ingestionStore,
     sourceRoutes: createResearchHttpHandler({
@@ -193,6 +194,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   assert.ok(paymentRequiredHeader);
   const decodedRequired = decodePaymentRequiredHeader(paymentRequiredHeader);
   assert.equal(decodedRequired.x402Version, 2);
+  assert.equal(decodedRequired.resource.url, 'https://kantora.ikodo.dev/research/signals');
   assert.equal(decodedRequired.accepts[0]?.extra?.feePayer, DEFAULT_BLOCKY402_TESTNET_FEE_PAYER);
   assert.equal(decodedRequired.accepts[0]?.maxTimeoutSeconds, 120);
   assert.equal(supportedCalls, 1);

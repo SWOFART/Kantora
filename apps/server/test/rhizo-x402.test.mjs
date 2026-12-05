@@ -303,3 +303,43 @@ test('validateResearchRuntimeConfig rejects half-configured Rhizo Hedera payer c
     /Both RHIZO_HEDERA_ACCOUNT_ID and RHIZO_HEDERA_PRIVATE_KEY must be set together/,
   );
 });
+
+test('Rhizo HTTP provider omits response_format when disabled and extracts JSON preceded by model preamble', async () => {
+  const sample = labeledRhizoEvaluationSet.at(0);
+  assert.ok(sample !== undefined);
+  let capturedBody;
+
+  const provider = createRhizoHttpProvider({
+    endpointUrl: DEFAULT_RHIZO_ENDPOINT_URL,
+    model: DEFAULT_RHIZO_MODEL,
+    network: 'rhizo-testnet',
+    costAsset: 'HBAR',
+    defaultCostBaseUnits: '0',
+    useJsonResponseFormat: false,
+    fetchImpl: (_url, init) => {
+      capturedBody = JSON.parse(String(init?.body ?? '{}'));
+      return Promise.resolve(
+        new globalThis.Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: `Here is the evaluation:\n{"outcome":"BUY","summary":"Verified announcement","evidenceUrl":"${sample.event.evidence.url}"}`,
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    },
+  });
+
+  const result = await provider.infer(buildRhizoInputEnvelope(sample.event));
+  assert.equal('response_format' in capturedBody, false);
+  assert.deepEqual(result.rawOutput, {
+    outcome: 'BUY',
+    summary: 'Verified announcement',
+    evidenceUrl: sample.event.evidence.url,
+  });
+});

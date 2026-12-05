@@ -41,6 +41,7 @@ export interface ResearchRuntimeConfig {
   rhizoPaymentNetwork?: string;
   rhizoPaymentAsset?: string;
   rhizoMaxRequestCostBaseUnits?: string;
+  rhizoUseJsonResponseFormat?: boolean;
   rhizoRequestTimeoutMs?: number;
   offerPriceBaseUnits: string;
   offerPaymentAsset: string;

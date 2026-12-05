@@ -17,6 +17,7 @@ const hederaPrivateKey = env.RHIZO_HEDERA_PRIVATE_KEY?.trim();
 const paymentNetwork = env.RHIZO_PAYMENT_NETWORK?.trim() || 'hedera:testnet';
 const paymentAsset = env.RHIZO_PAYMENT_ASSET?.trim() || 'HBAR';
 const maxPaymentBaseUnits = env.RHIZO_MAX_REQUEST_COST_BASE_UNITS?.trim();
+const useJsonResponseFormat = env.RHIZO_JSON_RESPONSE_FORMAT?.trim().toLowerCase() !== 'false';
 const costAsset = env.RHIZO_COST_ASSET?.trim() || paymentAsset;
 const defaultCostBaseUnits = env.RHIZO_DEFAULT_COST_BASE_UNITS?.trim() || '0';
 
@@ -35,6 +36,7 @@ if (hasHalfHederaPayer || (usesDefaultRhizoHost && !hasHederaPayer && !apiKey)) 
       '  [RHIZO_MODEL=nvidia/nemotron-3.5-bolt] \\',
       '  [RHIZO_PAYMENT_ASSET=HBAR|0.0.429274] \\',
       '  [RHIZO_MAX_REQUEST_COST_BASE_UNITS=10000000] \\',
+      '  [RHIZO_JSON_RESPONSE_FORMAT=true|false] \\',
       '  node scripts/rhizo-eval.mjs',
       '',
     ].join('\n'),
@@ -49,6 +51,7 @@ try {
     network,
     costAsset,
     defaultCostBaseUnits,
+    useJsonResponseFormat,
     ...(apiKey ? { apiKey } : {}),
     ...(hasHederaPayer
       ? {

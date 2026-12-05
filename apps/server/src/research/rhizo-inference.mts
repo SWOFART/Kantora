@@ -96,6 +96,7 @@ export interface RhizoHttpProviderOptions {
   costAsset: string;
   defaultCostBaseUnits: string;
   x402Payment?: RhizoX402PaymentConfig;
+  useJsonResponseFormat?: boolean;
   requestTimeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
@@ -249,12 +250,21 @@ function parseJsonModelContent(content: string): unknown {
   try {
     return JSON.parse(trimmed) as unknown;
   } catch {
-    // Some OpenAI-compatible models wrap JSON in markdown code fences even with response_format set.
-    const fenced = /^```(?:json)?\s*\n?([\s\S]*?)\n?\s*```$/i.exec(trimmed);
+    // Some OpenAI-compatible models wrap JSON in markdown code fences or add brief preamble text.
+    const fenced = /```(?:json)?\s*\n?([\s\S]*?)\n?\s*```/i.exec(trimmed);
     const inner = fenced?.at(1)?.trim();
     if (inner !== undefined && inner.length > 0) {
       try {
         return JSON.parse(inner) as unknown;
+      } catch {
+        // Fall through to brace extraction below.
+      }
+    }
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)) as unknown;
       } catch {
         return null;
       }
@@ -308,6 +318,7 @@ export function createRhizoHttpProvider(options: RhizoHttpProviderOptions): Rhiz
     options.defaultCostBaseUnits,
     'options.defaultCostBaseUnits',
   );
+  const useJsonResponseFormat = options.useJsonResponseFormat ?? true;
   const requestTimeoutMs = readPositiveInteger(
     options.requestTimeoutMs ?? DEFAULT_RHIZO_TIMEOUT_MS,
     'options.requestTimeoutMs',
@@ -384,7 +395,7 @@ export function createRhizoHttpProvider(options: RhizoHttpProviderOptions): Rhiz
       const requestBody = JSON.stringify({
         model,
         temperature: 0,
-        response_format: { type: 'json_object' },
+        ...(useJsonResponseFormat ? { response_format: { type: 'json_object' } } : {}),
         messages: [
           { role: 'system', content: envelope.instruction },
           { role: 'user', content: JSON.stringify(envelope.untrustedEventData) },

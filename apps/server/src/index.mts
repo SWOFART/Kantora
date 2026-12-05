@@ -93,6 +93,9 @@ async function start(): Promise<void> {
           ...(config.research.rhizoApiKey === undefined
             ? {}
             : { apiKey: config.research.rhizoApiKey }),
+          ...(config.research.rhizoUseJsonResponseFormat === undefined
+            ? {}
+            : { useJsonResponseFormat: config.research.rhizoUseJsonResponseFormat }),
           ...(config.research.rhizoRequestTimeoutMs === undefined
             ? {}
             : { requestTimeoutMs: config.research.rhizoRequestTimeoutMs }),

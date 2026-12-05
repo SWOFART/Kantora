@@ -126,6 +126,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     readOptionalEnv('RHIZO_PAYMENT_NETWORK') ?? `hedera:${hederaManifest.network}`;
   const rhizoPaymentAsset = readOptionalEnv('RHIZO_PAYMENT_ASSET') ?? 'HBAR';
   const rhizoMaxRequestCostBaseUnits = readOptionalEnv('RHIZO_MAX_REQUEST_COST_BASE_UNITS');
+  const rhizoUseJsonResponseFormat = readBoolEnv('RHIZO_JSON_RESPONSE_FORMAT', true);
   const rhizoRequestTimeoutMs = readIntEnv('RHIZO_REQUEST_TIMEOUT_MS', 120_000, 10_000, 300_000);
 
   const research = validateResearchRuntimeConfig({
@@ -162,6 +163,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     rhizoPaymentNetwork,
     rhizoPaymentAsset,
     ...(rhizoMaxRequestCostBaseUnits === undefined ? {} : { rhizoMaxRequestCostBaseUnits }),
+    rhizoUseJsonResponseFormat,
     rhizoRequestTimeoutMs,
     offerPriceBaseUnits: readOptionalEnv('RESEARCH_OFFER_PRICE_BASE_UNITS') ?? '50000',
     offerPaymentAsset:

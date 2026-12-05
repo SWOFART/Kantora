@@ -87,7 +87,12 @@ function isDelegatedResearchPath(pathname: string): boolean {
   );
 }
 
-async function sourceRequest(req: IncomingMessage, url: string, method: string): Promise<Request | undefined> {
+async function sourceRequest(
+  req: IncomingMessage,
+  url: string,
+  method: string,
+  baseOrigin?: string,
+): Promise<Request | undefined> {
   const headers = new Headers();
   for (const name of ['authorization', 'content-type', 'idempotency-key', 'payment-signature']) {
     const value = req.headers[name];
@@ -95,7 +100,12 @@ async function sourceRequest(req: IncomingMessage, url: string, method: string):
       headers.set(name, value);
     }
   }
-  const target = new URL(url, 'http://localhost');
+  let target: URL;
+  try {
+    target = new URL(url, baseOrigin ?? 'http://localhost');
+  } catch {
+    target = new URL(url, 'http://localhost');
+  }
   if (method !== 'POST') {
     return new Request(target, { headers });
   }
@@ -183,7 +193,7 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
 
     if (options.sourceRoutes !== undefined && isDelegatedResearchPath(pathname)
       && (method === 'GET' || method === 'HEAD' || method === 'POST')) {
-      const request = await sourceRequest(req, rawUrl, method);
+      const request = await sourceRequest(req, rawUrl, method, options.stagingUrl);
       if (request === undefined) {
         writeJson(res, 413, { error: 'request_too_large' });
         return;
