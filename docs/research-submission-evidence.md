@@ -24,7 +24,7 @@ Implemented in `packages/contracts/src/research-ledger.mts` and `apps/server/src
 | Evidence item | Issue | Command / source | Status |
 | --- | --- | --- | --- |
 | Live staging read-only walkthrough (`/health`, `/llms.txt`, `/agents`, `/events`, `/research/keys`) | #6, #16, #18 | `node scripts/verify-staging-walkthrough.mjs https://kantora.ikodo.dev` | Verified live (`11/11` passing, live CoinDesk RSS event + active Ed25519 key) |
-| Live X handle-to-ID smoke test & rate limits | #3 | `X_BEARER_TOKEN=... X_HANDLE=... node scripts/x-smoke-test.mjs` | Pending `X_BEARER_TOKEN` |
+| Live X handle-to-ID smoke test & rate limits | #3 | `X_HANDLE=kapustazh node scripts/x-smoke-test.mjs` | Verified live (`@kapustazh` → `authorId: 756157043724185600`, `samplePost: 2127874258906796526`, quotas `300/15m` user lookup & `10000/15m` timeline; #3 closed) |
 | Live Hedera wallet activity & SaucerSwap pool decoding | #6 | `HEDERA_WATCH_ACCOUNT_ID=... node scripts/live-ingest-smoke.mjs` | CoinDesk RSS live on staging; wallet/pool pending #2 & #4 |
 | Live Hedera testnet x402 offer & payment receipt | #8 | `KANTORA_API_URL=https://kantora.ikodo.dev ... node scripts/x402-buy-signal.mjs` | Code & Blocky402 wired; pending #2 Research account + Rhizo payer on staging |
 | Live Rhizo testnet labeled quality/latency/cost report | #14 | `RHIZO_HEDERA_ACCOUNT_ID=... RHIZO_HEDERA_PRIVATE_KEY=... node scripts/rhizo-eval.mjs` | Pending Hedera Testnet payer run |
