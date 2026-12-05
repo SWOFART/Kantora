@@ -1,0 +1,68 @@
+{
+  "direction": "BUY",
+  "amountBaseUnits": "1000",
+  "maxQuoteAgeMs": 45000,
+  "swapTtlMs": 60000,
+  "maxSlippageBps": 200,
+  "maxReferenceShortfallBps": 750,
+  "minimumBenefitBaseUnits": "1",
+  "benefitUrl": "https://benefit.example.invalid/quote",
+  "reference": {
+    "rpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
+    "network": "sepolia",
+    "chainId": 11155111,
+    "quoter": "0x68afa8b853caa7a2d40b0f6aee5c4dbc147c8244",
+    "pool": {
+      "currency0": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+      "currency1": "0xdeeb71ca54fec36543b9507e1d1d21ad9c8b967d",
+      "fee": 3000,
+      "tickSpacing": 60,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "hookData": "0x"
+    },
+    "input": {
+      "address": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+      "decimals": 6
+    },
+    "output": {
+      "address": "0xdeeb71ca54fec36543b9507e1d1d21ad9c8b967d",
+      "decimals": 8
+    }
+  },
+  "execution": {
+    "pool": "0x80a50f005517ff37550a9315fd8cd790b2bd1860",
+    "inputTokenId": "0.0.429274",
+    "outputTokenId": "0.0.15058",
+    "input": {
+      "address": "0x0000000000000000000000000000000000068cda",
+      "decimals": 6
+    },
+    "output": {
+      "address": "0x0000000000000000000000000000000000003ad2",
+      "decimals": 8
+    },
+    "feePips": 1500,
+    "gas": 300000,
+    "liquidityCapBaseUnits": "1000",
+    "feeCapBaseUnits": "50000000"
+  },
+  "research": {
+    "paymentAsset": "0.0.429274",
+    "priceBaseUnits": "50000",
+    "budgetBaseUnits": "0",
+    "feeCapBaseUnits": "10000000",
+    "publicationPermission": false
+  },
+  "budgets": {
+    "0.0.429274": {
+      "reserveBaseUnits": "0",
+      "actionLimitBaseUnits": "1000",
+      "dailyLimitBaseUnits": "1000"
+    },
+    "HBAR": {
+      "reserveBaseUnits": "100000000",
+      "actionLimitBaseUnits": "50000000",
+      "dailyLimitBaseUnits": "60000000"
+    }
+  }
+}
