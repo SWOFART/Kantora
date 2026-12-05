@@ -66,7 +66,19 @@ test('converts a provisioned deployment manifest to HederaMarketDeployment', () 
 test('rejects accountsProvisioned=true when any role account is null', () => {
   const raw = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
   assert.throws(
-    () => parseHederaDeploymentManifest({ ...raw, accountsProvisioned: true }),
+    () =>
+      parseHederaDeploymentManifest({
+        ...raw,
+        accountsProvisioned: true,
+        accounts: {
+          ...raw.accounts,
+          research: {
+            ...raw.accounts.research,
+            accountId: null,
+            evmAddress: null,
+          },
+        },
+      }),
     /must be populated/,
   );
 });
