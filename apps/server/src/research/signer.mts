@@ -128,6 +128,23 @@ export class ResearchKeyRing {
     return activeNext;
   }
 
+  registerHistoricalKey(key: SignalVerificationKey): SignalVerificationKey {
+    const validated = parseSignalVerificationKey(key);
+    if (validated.issuerId !== this.#issuerId) {
+      throw new TypeError(
+        `Historical key issuer "${validated.issuerId}" does not match "${this.#issuerId}"`,
+      );
+    }
+    if (validated.status === 'active') {
+      throw new TypeError('Historical keys must have status "rotated" or "revoked"');
+    }
+    if (this.#publicKeys.has(validated.keyId)) {
+      throw new TypeError(`Key "${validated.keyId}" already exists in ResearchKeyRing`);
+    }
+    this.#publicKeys.set(validated.keyId, validated);
+    return validated;
+  }
+
   revokeKey(keyId: string): SignalVerificationKey {
     const existing = this.#publicKeys.get(keyId);
     if (existing === undefined) {

@@ -1,0 +1,191 @@
+import {
+  readDecimalBaseUnits,
+  readHttpUrl,
+  readIsoUtcTimestamp,
+  readNetworkId,
+  readNonEmptyString,
+  readObject,
+  readPositiveBaseUnits,
+  readPositiveInteger,
+  readWalletOrTokenAddress,
+} from '../../../../packages/contracts/src/canonical-json.mts';
+import {
+  isEligibleForTradingReview,
+  parseEventAssetRef,
+} from '../../../../packages/contracts/src/events.mts';
+import {
+  parseSignalVerificationKey,
+  type SignalVerificationKey,
+} from '../../../../packages/contracts/src/signed-signals.mts';
+import type { DurableIngestionStore } from '../ingestion/event-store.mts';
+import type { SupportedPoolConfig } from '../ingestion/wallet-activity.mts';
+import { ResearchKeyRing } from './signer.mts';
+import type { ResearchX402Service } from './x402-service.mts';
+
+export interface ResearchRuntimeConfig {
+  issuerId: string;
+  keyId: string;
+  signingKeyValidFrom: string;
+  signingPrivateKeyPkcs8Base64?: string;
+  signingPublicKeySpkiBase64?: string;
+  rotatedVerificationKeys: readonly SignalVerificationKey[];
+  rhizoEndpointUrl?: string;
+  rhizoModel?: string;
+  rhizoApiKey?: string;
+  rhizoNetwork: string;
+  rhizoCostAsset: string;
+  rhizoDefaultCostBaseUnits: string;
+  offerPriceBaseUnits: string;
+  offerPaymentAsset: string;
+  offerValiditySeconds: number;
+  offerTtlSeconds: number;
+  recipientAccountId: string | null;
+}
+
+export interface PublishEligibleOffersOptions {
+  ingestionStore: DurableIngestionStore;
+  x402Service: ResearchX402Service;
+  recipientAccountId: string;
+  paymentAsset: string;
+  network: string;
+  priceBaseUnits: string;
+  validitySeconds: number;
+  offerTtlSeconds: number;
+  now?: Date;
+}
+
+export function parseRotatedVerificationKeysJson(raw: string): SignalVerificationKey[] {
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) {
+    throw new TypeError('RESEARCH_ROTATED_KEYS_JSON must be a JSON array');
+  }
+  return parsed.map((entry) => parseSignalVerificationKey(entry));
+}
+
+export function parseSupportedPoolsJson(raw: string): SupportedPoolConfig[] {
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) {
+    throw new TypeError('SUPPORTED_HEDERA_POOLS_JSON must be a JSON array');
+  }
+  return parsed.map((entry, index) => {
+    const path = `SUPPORTED_HEDERA_POOLS_JSON[${String(index)}]`;
+    const obj = readObject(entry, path);
+    const tokenA = parseEventAssetRef(obj.tokenA, `${path}.tokenA`);
+    const tokenB = parseEventAssetRef(obj.tokenB, `${path}.tokenB`);
+    if (tokenA.address === undefined || tokenB.address === undefined) {
+      throw new TypeError(`${path}.tokenA.address and tokenB.address are required`);
+    }
+    const quoteSymbols = obj.quoteSymbols;
+    if (quoteSymbols !== undefined && !Array.isArray(quoteSymbols)) {
+      throw new TypeError(`${path}.quoteSymbols must be an array of strings`);
+    }
+    return {
+      network: readNetworkId(obj.network, `${path}.network`),
+      poolAddress: readWalletOrTokenAddress(obj.poolAddress, `${path}.poolAddress`),
+      protocol: readNonEmptyString(obj.protocol, `${path}.protocol`),
+      tokenA: { ...tokenA, address: tokenA.address },
+      tokenB: { ...tokenB, address: tokenB.address },
+      ...(quoteSymbols === undefined
+        ? {}
+        : {
+            quoteSymbols: quoteSymbols.map((symbol, symIndex) =>
+              readNonEmptyString(symbol, `${path}.quoteSymbols[${String(symIndex)}]`),
+            ),
+          }),
+    };
+  });
+}
+
+export function createResearchKeyRingFromConfig(
+  config: ResearchRuntimeConfig,
+): ResearchKeyRing | undefined {
+  const hasPrivate = config.signingPrivateKeyPkcs8Base64 !== undefined;
+  const hasPublic = config.signingPublicKeySpkiBase64 !== undefined;
+  if (!hasPrivate && !hasPublic) {
+    return undefined;
+  }
+  if (!hasPrivate || !hasPublic) {
+    throw new TypeError(
+      'Both RESEARCH_SIGNING_PRIVATE_KEY_PKCS8_B64 and RESEARCH_SIGNING_PUBLIC_KEY_SPKI_B64 must be set together',
+    );
+  }
+
+  const activeKey = parseSignalVerificationKey({
+    issuerId: config.issuerId,
+    keyId: config.keyId,
+    algorithm: 'Ed25519',
+    publicKeySpkiBase64: config.signingPublicKeySpkiBase64,
+    status: 'active',
+    validFrom: readIsoUtcTimestamp(config.signingKeyValidFrom, 'RESEARCH_KEY_VALID_FROM'),
+  });
+
+  const ring = new ResearchKeyRing({
+    verificationKey: activeKey,
+    privateKeyPkcs8Base64: config.signingPrivateKeyPkcs8Base64 ?? '',
+  });
+
+  for (const historical of config.rotatedVerificationKeys) {
+    ring.registerHistoricalKey(historical);
+  }
+
+  return ring;
+}
+
+export function validateResearchRuntimeConfig(config: ResearchRuntimeConfig): ResearchRuntimeConfig {
+  readNonEmptyString(config.issuerId, 'RESEARCH_ISSUER_ID');
+  readNonEmptyString(config.keyId, 'RESEARCH_KEY_ID');
+  readIsoUtcTimestamp(config.signingKeyValidFrom, 'RESEARCH_KEY_VALID_FROM');
+  if (config.rhizoEndpointUrl !== undefined) {
+    readHttpUrl(config.rhizoEndpointUrl, 'RHIZO_ENDPOINT_URL');
+  }
+  readNetworkId(config.rhizoNetwork, 'RHIZO_NETWORK');
+  readNonEmptyString(config.rhizoCostAsset, 'RHIZO_COST_ASSET');
+  readDecimalBaseUnits(config.rhizoDefaultCostBaseUnits, 'RHIZO_DEFAULT_COST_BASE_UNITS');
+  readPositiveBaseUnits(config.offerPriceBaseUnits, 'RESEARCH_OFFER_PRICE_BASE_UNITS');
+  readNonEmptyString(config.offerPaymentAsset, 'RESEARCH_OFFER_PAYMENT_ASSET');
+  readPositiveInteger(config.offerValiditySeconds, 'RESEARCH_OFFER_VALIDITY_SECONDS');
+  readPositiveInteger(config.offerTtlSeconds, 'RESEARCH_OFFER_TTL_SECONDS');
+  if (config.recipientAccountId !== null) {
+    readWalletOrTokenAddress(config.recipientAccountId, 'RESEARCH_RECIPIENT_ACCOUNT_ID');
+  }
+  return config;
+}
+
+export async function publishEligibleOffersForLiveEvents(
+  options: PublishEligibleOffersOptions,
+): Promise<{ publishedCount: number; activeOfferCount: number }> {
+  const nowMs = (options.now ?? new Date()).getTime();
+  const events = await options.ingestionStore.listEvents({ dataSource: 'live' });
+  let publishedCount = 0;
+
+  for (const event of events) {
+    if (!isEligibleForTradingReview(event)) {
+      continue;
+    }
+    const offerId = `offer:${event.id}`;
+    const existing = options.x402Service.getOffer(offerId);
+    if (existing !== undefined && Date.parse(existing.expiresAt) > nowMs) {
+      continue;
+    }
+
+    const expiresAt = new Date(nowMs + options.offerTtlSeconds * 1000).toISOString();
+    options.x402Service.publishOffer({
+      offerId,
+      event,
+      topic: event.kind === 'wallet_swap' ? 'confirmed-wallet-swap' : 'official-announcement',
+      validitySeconds: options.validitySeconds,
+      priceBaseUnits: options.priceBaseUnits,
+      paymentAsset: options.paymentAsset,
+      network: options.network,
+      recipient: options.recipientAccountId,
+      expiresAt,
+    });
+    publishedCount += 1;
+  }
+
+  const activeOfferCount = options.x402Service
+    .listOffers()
+    .filter((offer) => Date.parse(offer.expiresAt) > nowMs).length;
+
+  return { publishedCount, activeOfferCount };
+}
