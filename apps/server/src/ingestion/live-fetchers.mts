@@ -68,7 +68,7 @@ export interface HederaMirrorClient {
     accountId: string,
     options?: { sinceConsensusTimestamp?: string | null; limit?: number },
   ): Promise<readonly HederaMirrorTransaction[]>;
-  fetchTransactionById(txId: string): Promise<HederaMirrorTransaction | null>;
+  fetchTransactionById(txId: string, options?: { includeChildTokenTransfers?: boolean }): Promise<HederaMirrorTransaction | null>;
 }
 
 export interface SourcePollOutcome {
@@ -215,7 +215,7 @@ export function createHederaMirrorClient(options: {
       return Array.isArray(body.transactions) ? body.transactions : [];
     },
 
-    async fetchTransactionById(txId: string): Promise<HederaMirrorTransaction | null> {
+    async fetchTransactionById(txId: string, options?): Promise<HederaMirrorTransaction | null> {
       const mirrorId = normalizeHederaMirrorTxId(txId);
       const response = await fetchImpl(
         `${baseUrl}/api/v1/transactions/${encodeURIComponent(mirrorId)}`,
@@ -231,14 +231,30 @@ export function createHederaMirrorClient(options: {
         throw new Error(`Hedera Mirror Node HTTP ${String(response.status)}`);
       }
       const body = (await response.json()) as { transactions?: HederaMirrorTransaction[] };
-      if (!Array.isArray(body.transactions) || body.transactions.length === 0) {
+      if (!Array.isArray(body.transactions)) {
         return null;
       }
-      return (
-        body.transactions.find((entry) => entry.result === 'SUCCESS') ??
-        body.transactions.at(0) ??
-        null
-      );
+      // Child records can succeed even when the submitted transaction failed.
+      const related = body.transactions.filter((entry) => entry.scheduled !== true
+        && normalizeHederaMirrorTxId(entry.transaction_id) === mirrorId);
+      const roots = related.filter((entry) => (entry.nonce ?? 0) === 0);
+      const submitted = roots.find((entry) => entry.result === 'SUCCESS') ?? roots.at(0) ?? null;
+      if (submitted?.result !== 'SUCCESS' || options?.includeChildTokenTransfers !== true) return submitted;
+
+      const children = new Map<number, HederaMirrorTransaction>();
+      for (const entry of related) {
+        if (entry.nonce !== undefined && entry.nonce > 0 && entry.result === 'SUCCESS'
+          && entry.parent_consensus_timestamp === submitted.consensus_timestamp) {
+          children.set(entry.nonce, entry);
+        }
+      }
+      return {
+        ...submitted,
+        token_transfers: [
+          ...(submitted.token_transfers ?? []),
+          ...Array.from(children.values()).flatMap((child) => child.token_transfers ?? []),
+        ],
+      };
     },
   };
 }

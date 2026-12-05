@@ -76,7 +76,7 @@ test('resumes payment, swap and signed top-up against their original IDs after r
       const id = decodeURIComponent(request.pathname.split('/').at(-1));
       reads.push(id);
       const receipt = receipts.get(id);
-      return receipt ? globalThis.Response.json({ transactions: [receipt] }) : new globalThis.Response(null, { status: 404 });
+      return receipt ? globalThis.Response.json({ transactions: receipt }) : new globalThis.Response(null, { status: 404 });
     };
     const bindRuntime = () => {
       const db = createPgTransactionalClient(pool);
@@ -172,17 +172,24 @@ test('resumes payment, swap and signed top-up against their original IDs after r
     assert.equal((await store.readCapacity(trader, input)).balance, 70n);
     assert.equal((await store.readCapacity(reserve, 'HBAR')).balance, 85n);
 
-    const confirm = (id, fields) => {
+    const confirm = (id, fields, children = []) => {
       const normalized = normalizeHederaMirrorTxId(id);
-      receipts.set(normalized, { transaction_id: normalized, consensus_timestamp: '1796479230.000000004',
-        result: 'SUCCESS', ...fields });
+      const parent = { transaction_id: normalized, consensus_timestamp: '1796479230.000000004',
+        result: 'SUCCESS', nonce: 0, ...fields };
+      receipts.set(normalized, [parent, ...children.map((child) => ({
+        transaction_id: normalized, result: 'SUCCESS', parent_consensus_timestamp: parent.consensus_timestamp, ...child,
+      }))]);
     };
     confirm(paymentId, { charged_tx_fee: 2, transfers: [
       { account: trader.payer, amount: -12 }, { account: researcher, amount: 10 },
     ] });
-    confirm(swapId, { charged_tx_fee: 3, token_transfers: [
-      { account: trader.payer, token_id: input, amount: -29 }, { account: trader.payer, token_id: output, amount: 22 },
-    ] });
+    const debit = { nonce: 1, token_transfers: [{ account: trader.payer, token_id: input, amount: -29 }] };
+    const credit = { nonce: 2, token_transfers: [{ account: trader.payer, token_id: output, amount: 22 }] };
+    confirm(swapId, { charged_tx_fee: 3 }, [
+      debit, credit, credit,
+      { ...debit, nonce: 3, parent_consensus_timestamp: '1796479231.000000004' },
+      { ...credit, nonce: 4, result: 'REVERTED_SUCCESS' },
+    ]);
     confirm(topUpId, { charged_tx_fee: 1, transfers: [
       { account: reserve.payer, amount: -13 }, { account: treasury.payer, amount: 12 },
     ] });

@@ -19,3 +19,5 @@ pnpm --filter @kantora/server exec node --test test/treasury-postgres.test.mjs t
 ```
 
 The [#15](https://github.com/SWOFART/Kantora/issues/15) restart check reconnects to PostgreSQL with an unresolved research payment, swap and signed top-up. It serves controlled Mirror Node responses for the original transaction IDs and verifies the absence of a second broadcast, exact fees and balance changes, missing-signature expiry and the public cycle timestamp.
+
+On 2026-12-05, a local Hedera Testnet run recovered three pending operations in new processes using the same PostgreSQL state. The payment gateway verified the HBAR transfer leg of a research purchase. The top-up credited Treasury once. The SaucerSwap v2 call used 0.1 WHBAR with a minimum of 3,991 USDC base units and returned 4,073. Its fee was 25,265,320 tinybar. The recovery read the parent receipt and its attached HTS child transfers. [Payment leg](https://hashscan.io/testnet/transaction/0.0.11749713-1796494810-354377614) · [Top-up](https://hashscan.io/testnet/transaction/0.0.11749713-1796494808-520585686) · [Swap](https://hashscan.io/testnet/transaction/0.0.11749713-1796494915-723228911)

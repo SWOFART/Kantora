@@ -24,6 +24,22 @@ const HEDERA_POOL = {
   tokenB: { symbol: 'SAUCE', network: 'hedera-testnet', address: '0.0.900011', decimals: 6 },
 };
 
+test('Mirror Node lookup ignores successful child and scheduled records for a failed submission', async () => {
+  const transaction_id = '0.0.900001-1796494690-168208890';
+  const receipt = { transaction_id, consensus_timestamp: '1796494695.957041511', charged_tx_fee: 220753 };
+  const child = { ...receipt, nonce: 1, scheduled: false, result: 'SUCCESS' };
+  const scheduled = { ...receipt, nonce: 0, scheduled: true, result: 'SUCCESS' };
+  const submitted = { ...receipt, nonce: 0, scheduled: false, result: 'INSUFFICIENT_TX_FEE' };
+  let transactions = [child, scheduled, submitted];
+  const mirror = createHederaMirrorClient({
+    baseUrl: 'https://mirror.example.test',
+    fetchImpl: async () => globalThis.Response.json({ transactions }),
+  });
+  assert.deepEqual(await mirror.fetchTransactionById('0.0.900001@1796494690.168208890'), submitted);
+  transactions = [child, scheduled];
+  assert.equal(await mirror.fetchTransactionById(transaction_id), null);
+});
+
 test('live ingestion pollers advance cursors, deduplicate replays, and isolate a failing feed', async () => {
   const store = new InMemoryDurableIngestionStore();
   const observedUrls = [];
