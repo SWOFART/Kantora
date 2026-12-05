@@ -8,7 +8,7 @@ import { tradingEligibleOutcomes } from '../../../../packages/contracts/src/even
 import { DECISION_ID_PREFIX } from '../trader/decision-candidates.mts';
 import { projectDecisionEvidence } from '../trader/decision-evidence.mts';
 import type { PaidDecisionStore, PaidTradeRecord } from '../trader/paid-research-trader.mts';
-import type { SqlQueryExecutor } from './postgres-stores.mts';
+import type { SqlQueryExecutor, TransactionalSqlClient } from './postgres-stores.mts';
 
 interface DecisionRow {
   id: string;
@@ -52,10 +52,19 @@ const publishedDecisionsQuery = `
   JOIN ingested_events e ON e.id = d.event_id AND e.data_source = d.data_source
   WHERE d.data_source = 'live'`;
 
-export class PostgresTraderDecisionStore implements PaidDecisionStore, PublishedDecisionReader {
-  readonly #db: SqlQueryExecutor;
+const directPurchaseOwnsPost = `EXISTS (
+  SELECT 1 FROM direct_x_decisions x
+  WHERE 'evt:x:live:' || (x.post->>'postId') = d.event_id AND x.status <> 'research'
+)`;
 
-  constructor(db: SqlQueryExecutor) {
+export async function lockTradingEvent(tx: SqlQueryExecutor, eventId: string): Promise<void> {
+  await tx.query("SELECT id FROM ingested_events WHERE id = $1 AND data_source = 'live' FOR UPDATE", [eventId]);
+}
+
+export class PostgresTraderDecisionStore implements PaidDecisionStore, PublishedDecisionReader {
+  readonly #db: TransactionalSqlClient;
+
+  constructor(db: TransactionalSqlClient) {
     this.#db = db;
   }
 
@@ -116,6 +125,7 @@ export class PostgresTraderDecisionStore implements PaidDecisionStore, Published
       `SELECT d.event_id FROM trader_decisions d
        JOIN ingested_events e ON e.id = d.event_id AND e.data_source = d.data_source
        WHERE d.data_source = 'live' AND (d.phase = ANY($1::text[]) OR ($2 AND d.phase IS NULL))
+         AND (d.research_started OR d.event_id NOT LIKE 'evt:x:live:%' OR NOT ${directPurchaseOwnsPost})
        ORDER BY e.observed_at, d.id LIMIT 8`,
       [phases, mode === 'evaluate'],
     );
@@ -155,14 +165,26 @@ export class PostgresTraderDecisionStore implements PaidDecisionStore, Published
     next: PaidTradeRecord,
   ): Promise<{ saved: boolean; record: PaidTradeRecord }> {
     const { id, dataSource, eventId } = next.decision;
-    const { rows } = await this.#db.query<RecordRow>(
-      `UPDATE trader_decisions SET phase = $5, payload = $6::jsonb
-       WHERE id = $1 AND data_source = $2 AND event_id = $3
-         AND phase IS NOT DISTINCT FROM $4::text
-       RETURNING payload`,
-      [id, dataSource, eventId, expectedPhase ?? null, next.phase, JSON.stringify(next)],
-    );
-    const updated = rows.at(0);
+    const startingResearch = next.phase === 'RESEARCH_PENDING';
+    const lockDirectLane = startingResearch && dataSource === 'live' && eventId.startsWith('evt:x:live:');
+    const update = async (tx: SqlQueryExecutor) => {
+      const { rows } = await tx.query<RecordRow>(
+        `UPDATE trader_decisions d SET phase = $5, payload = $6::jsonb,
+           research_started = d.research_started OR $7
+         WHERE d.id = $1 AND d.data_source = $2 AND d.event_id = $3
+           AND d.phase IS NOT DISTINCT FROM $4::text
+           AND (NOT $8 OR NOT ${directPurchaseOwnsPost})
+         RETURNING d.payload`,
+        [id, dataSource, eventId, expectedPhase ?? null, next.phase, JSON.stringify(next), startingResearch, lockDirectLane],
+      );
+      return rows.at(0);
+    };
+    const updated = lockDirectLane
+      ? await this.#db.withTransaction(async (tx) => {
+        await lockTradingEvent(tx, eventId);
+        return update(tx);
+      })
+      : await update(this.#db);
     if (updated !== undefined) {
       return { saved: true, record: updated.payload };
     }

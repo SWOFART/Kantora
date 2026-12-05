@@ -21,3 +21,8 @@ CREATE TABLE direct_x_decisions (
 );
 
 CREATE INDEX direct_x_decisions_author_state ON direct_x_decisions (author_id, status);
+CREATE INDEX direct_x_decisions_post_state ON direct_x_decisions (('evt:x:live:' || (post->>'postId'))) WHERE status <> 'research';
+
+ALTER TABLE trader_decisions ADD COLUMN research_started BOOLEAN NOT NULL DEFAULT false;
+UPDATE trader_decisions SET research_started = true
+WHERE phase IN ('RESEARCH_PENDING', 'RESEARCH_PAID', 'SWAP_PENDING') OR payload ? 'researchReceipt';

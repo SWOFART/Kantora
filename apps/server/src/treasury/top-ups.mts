@@ -13,6 +13,7 @@ interface ScheduleRow {
   expires_at: Date | string;
   state: 'scheduled' | 'pending' | 'executed' | 'expired' | 'cancelled' | 'failed';
   tx_id: string | null;
+  signed_at: Date | string | null;
 }
 
 function exact(value: unknown): bigint {
@@ -83,11 +84,27 @@ export function createTopUpRunner(options: {
     );
   }
 
+  async function releaseUnsigned(id: string): Promise<void> {
+    const intent = keyFor(id);
+    const prior = await treasury.read(intent);
+    if (prior?.status === 'RESERVED' || prior?.status === 'PENDING') {
+      await treasury.reconcile(intent, {
+        status: 'FAILED', transactionId: prior.status === 'PENDING' ? prior.transactionId : null,
+        actualFee: 0n, settledAt: now(),
+      });
+    }
+  }
+
   async function process(row: ScheduleRow): Promise<boolean> {
+    if (row.state === 'cancelled' || row.state === 'expired') {
+      await releaseUnsigned(row.id);
+      return true;
+    }
     const intent = keyFor(row.id);
     const amount = BigInt(row.amount_base_units);
     const prior = await treasury.read(intent);
-    if (prior?.status === 'PENDING' || prior?.status === 'CONFIRMED' || prior?.status === 'FAILED') {
+    if (prior?.status === 'CONFIRMED' || prior?.status === 'FAILED'
+      || (prior?.status === 'PENDING' && row.signed_at !== null)) {
       if (prior.status === 'FAILED' && prior.transactionId === null) {
         await finish(row.id, 'failed', 'TOP_UP_NOT_SUBMITTED', prior.actualFee, new Date(prior.settledAt));
         return true;
@@ -119,19 +136,24 @@ export function createTopUpRunner(options: {
 
     const expires = new Date(row.expires_at).getTime();
     if (now().getTime() >= expires) {
-      if (prior?.status === 'RESERVED') {
-        await treasury.reconcile(intent, { status: 'FAILED', transactionId: null, actualFee: 0n, settledAt: now() });
-      }
-      await finish(row.id, 'expired', key === undefined ? 'MISSING_RESERVE_SIGNATURE' : 'TOP_UP_EXPIRED');
+      const { rows } = await db.query(
+        `UPDATE treasury_top_ups SET state = 'expired', reason = $2
+         WHERE id = $1 AND state IN ('scheduled', 'pending') AND signed_at IS NULL RETURNING id`,
+        [row.id, key === undefined ? 'MISSING_RESERVE_SIGNATURE' : 'TOP_UP_EXPIRED'],
+      );
+      if (rows.length === 0) return false;
+      await releaseUnsigned(row.id);
       return true;
     }
     if (paused() || now().getTime() < new Date(row.due_at).getTime()) return false;
     if (client === undefined || key === undefined) {
-      await db.query("UPDATE treasury_top_ups SET reason = 'MISSING_RESERVE_SIGNATURE' WHERE id = $1", [row.id]);
+      await db.query(`UPDATE treasury_top_ups SET reason = 'MISSING_RESERVE_SIGNATURE'
+        WHERE id = $1 AND state IN ('scheduled', 'pending') AND signed_at IS NULL`, [row.id]);
       return false;
     }
     if (await treasury.readPause(destination) === undefined || await treasury.readPause(scope) === undefined) {
-      await db.query("UPDATE treasury_top_ups SET reason = 'FUNDING_SCOPE_UNAVAILABLE' WHERE id = $1", [row.id]);
+      await db.query(`UPDATE treasury_top_ups SET reason = 'FUNDING_SCOPE_UNAVAILABLE'
+        WHERE id = $1 AND state IN ('scheduled', 'pending') AND signed_at IS NULL`, [row.id]);
       return false;
     }
     let transactionId = row.tx_id;
@@ -151,30 +173,41 @@ export function createTopUpRunner(options: {
       await finish(row.id, 'failed', held.reason);
       return true;
     }
-    const staged = await treasury.stage(intent, transactionId, paused());
-    if (staged.status !== 'STAGED') return false;
+    if (prior?.status !== 'PENDING') {
+      const staged = await treasury.stage(intent, transactionId, paused());
+      if (staged.status !== 'STAGED') return false;
+    }
+    let signed;
     try {
-      const signed = await treasury.signWhileAllowed(intent, transactionId, paused, async () => {
-        if (now().getTime() >= expires) return undefined;
-        return new TransferTransaction().setTransactionId(TransactionId.fromString(transactionId))
+      signed = await treasury.signWhileAllowed(intent, transactionId, paused, async (tx) => {
+        const { rows } = await tx.query(
+          `SELECT id FROM treasury_top_ups WHERE id = $1 AND state = 'pending'
+            AND tx_id = $2 AND signed_at IS NULL FOR UPDATE`, [row.id, transactionId],
+        );
+        if (rows.length === 0 || now().getTime() >= expires) return undefined;
+        const prepared = await new TransferTransaction().setTransactionId(TransactionId.fromString(transactionId))
           .setRegenerateTransactionId(false).setMaxTransactionFee(Hbar.fromTinybars(String(expectedFee)))
           .addHbarTransfer(reserve, Hbar.fromTinybars(String(-amount)))
           .addHbarTransfer(recipient, Hbar.fromTinybars(String(amount))).freezeWith(client).sign(key);
+        await tx.query('UPDATE treasury_top_ups SET signed_at = $2::timestamptz WHERE id = $1',
+          [row.id, now().toISOString()]);
+        return prepared;
       });
-      if (signed.status === 'SIGNED' && signed.signed !== undefined && now().getTime() < expires) {
-        try {
-          await signed.signed.execute(client);
-        } catch {
-          // Keep the original transaction ID for Mirror Node reconciliation.
-        }
-        return false;
-      }
-      if (signed.status === 'NOT_PENDING') return false;
     } catch {
       // The signing callback never broadcasts.
+      return false;
+    }
+    if (signed.status !== 'SIGNED' || signed.signed === undefined) return false;
+    if (now().getTime() < expires) {
+      try {
+        await signed.signed.execute(client);
+      } catch {
+        // Keep the original transaction ID for Mirror Node reconciliation.
+      }
+      return false;
     }
     await treasury.reconcile(intent, { status: 'FAILED', transactionId, actualFee: 0n, settledAt: now() });
-    await finish(row.id, 'failed', 'TOP_UP_SIGNING_UNAVAILABLE');
+    await finish(row.id, 'expired', 'TOP_UP_EXPIRED');
     return true;
   }
 
@@ -186,9 +219,12 @@ export function createTopUpRunner(options: {
       if (raw.cancel === true) {
         const { rows } = await db.query<ScheduleRow>(
           `UPDATE treasury_top_ups SET state = 'cancelled', reason = 'OWNER_CANCELLED'
-           WHERE id = $1 AND reserve_payer = $2 AND state IN ('scheduled', 'cancelled') RETURNING *`, [id, reserve],
+           WHERE id = $1 AND reserve_payer = $2 AND state IN ('scheduled', 'pending', 'cancelled')
+             AND signed_at IS NULL RETURNING *`, [id, reserve],
         );
-        return rows.at(0);
+        const cancelled = rows.at(0);
+        if (cancelled !== undefined) await releaseUnsigned(id);
+        return cancelled;
       }
       const amount = readPositiveBaseUnits(raw.amountBaseUnits, 'top-up amount');
       const due = readIsoUtcTimestamp(raw.dueAt, 'dueAt');
@@ -211,8 +247,12 @@ export function createTopUpRunner(options: {
     },
     async runCycle() {
       const { rows } = await db.query<ScheduleRow>(
-        `SELECT * FROM treasury_top_ups WHERE reserve_payer = $1 AND recipient = $2
-         AND (state = 'pending' OR (state = 'scheduled' AND due_at <= $3::timestamptz))
+        `SELECT s.* FROM treasury_top_ups s WHERE reserve_payer = $1 AND recipient = $2
+         AND (state = 'pending' OR (state = 'scheduled' AND due_at <= $3::timestamptz)
+           OR (state IN ('cancelled', 'expired') AND signed_at IS NULL AND EXISTS (
+             SELECT 1 FROM treasury_intents i WHERE i.network = 'hedera-testnet' AND i.payer = s.reserve_payer
+               AND i.operation = 'TOP_UP' AND i.idempotency_key = s.id AND i.status IN ('reserved', 'pending')
+           )))
          ORDER BY due_at, id LIMIT 8`, [reserve, recipient, now().toISOString()],
       );
       let completed = 0;

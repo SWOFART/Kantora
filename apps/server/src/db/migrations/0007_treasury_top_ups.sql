@@ -8,6 +8,7 @@ CREATE TABLE treasury_top_ups (
   state TEXT NOT NULL DEFAULT 'scheduled'
     CHECK (state IN ('scheduled', 'pending', 'executed', 'expired', 'cancelled', 'failed')),
   tx_id TEXT UNIQUE,
+  signed_at TIMESTAMPTZ,
   reason TEXT,
   settled_at TIMESTAMPTZ,
   fee_base_units TEXT

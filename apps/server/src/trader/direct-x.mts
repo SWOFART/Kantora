@@ -5,6 +5,7 @@ import { parseDirectXTokenPost, type DirectXTokenPost } from '../../../../packag
 import type { DecisionEvidence, DecisionRead } from '../../../../packages/contracts/src/event-decision-reads.mts';
 import { publicQuotes } from './decision-evidence.mts';
 import type { SqlQueryExecutor, TransactionalSqlClient } from '../persistence/postgres-stores.mts';
+import { lockTradingEvent } from '../persistence/postgres-trader-store.mts';
 import { readMarketQuotes, type MarketQuotes, type QuoteProvider, type TradingMarket } from './market-quotes.mts';
 import type { SwapIntent, SwapOutcome } from './paid-research-trader.mts';
 
@@ -65,10 +66,9 @@ export function checkXPurchase(
   assetAddress: string,
   now: Date,
 ): string | undefined {
-  const publishedAt = Date.parse(post.publishedAt);
   const instant = now.getTime();
-  if (post.dataSource !== 'live' || !policy?.enabled || policy.author_id !== post.authorId || policy.enabled_since === null
-    || publishedAt < new Date(policy.enabled_since).getTime() || publishedAt > instant) return 'X_PERMISSION_REQUIRED';
+  if (!hasXPermission(policy, post, now)) return 'X_PERMISSION_REQUIRED';
+  const publishedAt = Date.parse(post.publishedAt);
   const { startAt, endAt, cooldownSeconds, purchaseCount, cap } = policy.controls;
   if ((startAt !== undefined && (instant < Date.parse(startAt) || publishedAt < Date.parse(startAt)))
     || (endAt !== undefined && instant >= Date.parse(endAt))) return 'X_WINDOW_CLOSED';
@@ -83,6 +83,17 @@ export function checkXPurchase(
     if (used + amount > BigInt(cap.amountBaseUnits)) return 'X_MONETARY_CAP_EXCEEDED';
   }
   return undefined;
+}
+
+function hasXPermission(
+  policy: PolicyRow | undefined,
+  post: DirectXTokenPost,
+  now: Date,
+): policy is PolicyRow & { enabled: true; enabled_since: string | Date } {
+  const publishedAt = Date.parse(post.publishedAt);
+  return post.dataSource === 'live' && policy?.enabled === true && policy.author_id === post.authorId
+    && policy.enabled_since !== null && publishedAt >= new Date(policy.enabled_since).getTime()
+    && publishedAt <= now.getTime();
 }
 
 export class DirectXStore {
@@ -134,11 +145,35 @@ export class DirectXStore {
     return rows;
   }
 
-  async claim(row: DecisionRow, intent: SwapIntent, snapshots: MarketQuotes, asset: string, at: Date): Promise<number | undefined> {
+  async referWithoutPermission(row: DecisionRow, post: DirectXTokenPost, at: Date): Promise<boolean> {
     return this.#db.withTransaction(async (tx) => {
       const policy = await this.#policy(tx, row.author_id);
-      const used = await this.#usage(tx, row.author_id, row.id);
+      if (hasXPermission(policy, post, at)) return false;
+      await tx.query(
+        `UPDATE direct_x_decisions SET status = 'research', reason = 'X_PERMISSION_REQUIRED', policy_version = $2
+         WHERE id = $1 AND status = 'queued'`, [row.id, policy?.version ?? null],
+      );
+      return true;
+    });
+  }
+
+  async claim(row: DecisionRow, intent: SwapIntent, snapshots: MarketQuotes, asset: string, at: Date): Promise<number | undefined> {
+    return this.#db.withTransaction(async (tx) => {
       const post = parseDirectXTokenPost(row.post);
+      const eventId = `evt:x:live:${post.postId}`;
+      await lockTradingEvent(tx, eventId);
+      const { rows: paid } = await tx.query(
+        "SELECT id FROM trader_decisions WHERE event_id = $1 AND data_source = 'live' AND research_started", [eventId],
+      );
+      if (paid.length > 0) {
+        await tx.query(
+          `UPDATE direct_x_decisions SET status = 'skipped', reason = 'X_RESEARCH_ALREADY_STARTED'
+           WHERE id = $1 AND status = 'queued'`, [row.id],
+        );
+        return undefined;
+      }
+      const policy = await this.#policy(tx, row.author_id);
+      const used = await this.#usage(tx, row.author_id, row.id);
       const reason = checkXPurchase(policy, post, used, BigInt(intent.quote.amountInBaseUnits), asset,
         intent.quote.route.input.address, at);
       if (policy === undefined || reason !== undefined) {
@@ -186,10 +221,10 @@ export class DirectXStore {
       `SELECT * FROM direct_x_decisions WHERE status <> 'queued' AND ($1::text IS NULL OR id = $1)
        ORDER BY observed_at DESC, id LIMIT 100`, [id ?? null],
     );
-    return rows.map(({ id: key, post, status, reason, policy_version }) => {
+    return rows.map(({ id: key, post, status, reason, policy_version, intent }) => {
       const base = { id: key, eventId: `evt:x:live:${post.postId}`, dataSource: 'live' } as const;
       const policy = { ...base, ruleVersion: `direct-x-v1.${String(policy_version ?? 0)}` };
-      if (status === 'confirmed') return { ...policy, status: 'CONFIRMED', action: 'EXECUTE' };
+      if (status === 'confirmed') return { ...policy, status: 'CONFIRMED', action: intent?.action ?? 'EXECUTE' };
       if (status === 'pending') return { ...base, status: 'PENDING' };
       if (status === 'research') return { ...policy, status: 'RESEARCH', action: 'RESEARCH', reason: { code: reason ?? 'X_PERMISSION_REQUIRED' } };
       return { ...policy, status: 'SKIPPED', action: 'SKIP', reason: { code: reason ?? 'X_CHECK_FAILED' } };
@@ -242,6 +277,7 @@ export async function runDirectXCycle(options: {
         continue;
       }
       const post = parseDirectXTokenPost(row.post);
+      if (await options.store.referWithoutPermission(row, post, options.now())) continue;
       const { market } = options;
       if (market.direction !== 'BUY' || post.candidateToken.network !== market.saucerSwap.network
         || ![options.outputTokenId, market.saucerSwap.output.address].includes(post.candidateToken.address.toLowerCase())) {
