@@ -5,24 +5,33 @@
   "mirrorNodeUrl": "https://testnet.mirrornode.hedera.com",
   "jsonRpcUrl": "https://testnet.hashio.io/api",
   "stagingUrl": "https://kantora.ikodo.dev",
-  "accountsProvisioned": false,
+  "accountsProvisioned": true,
   "accounts": {
     "treasury": {
-      "accountId": null,
-      "evmAddress": null,
-      "associatedTokenIds": ["0.0.15058", "0.0.429274"],
+      "accountId": "0.0.11750811",
+      "evmAddress": "0x0000000000000000000000000000000000b34d9b",
+      "associatedTokenIds": [
+        "0.0.15058",
+        "0.0.429274"
+      ],
       "authority": "Funding reserve, spend limit enforcement, scheduled top-ups, operator pause"
     },
     "trader": {
-      "accountId": null,
-      "evmAddress": null,
-      "associatedTokenIds": ["0.0.15058", "0.0.429274"],
+      "accountId": "0.0.11750812",
+      "evmAddress": "0x0000000000000000000000000000000000b34d9c",
+      "associatedTokenIds": [
+        "0.0.15058",
+        "0.0.429274"
+      ],
       "authority": "Bounded x402 research purchases and bounded SaucerSwap execution"
     },
     "research": {
-      "accountId": null,
-      "evmAddress": null,
-      "associatedTokenIds": ["0.0.15058", "0.0.429274"],
+      "accountId": "0.0.11750813",
+      "evmAddress": "0x0000000000000000000000000000000000b34d9d",
+      "associatedTokenIds": [
+        "0.0.15058",
+        "0.0.429274"
+      ],
       "authority": "Signed signal issuance and x402 payment recipient (no trade authority)"
     }
   },
@@ -47,5 +56,5 @@
     "quoterId": "0.0.1390002",
     "quoterAddress": "0x00000000000000000000000000000000001535b2"
   },
-  "verifiedAt": "2026-12-04T21:20:00.000Z"
+  "verifiedAt": "2026-12-05T19:40:25.315Z"
 }
