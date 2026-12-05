@@ -13,3 +13,17 @@ export const skippedMarketDecision = {
   },
   settlement: 'NOT_SUBMITTED',
 } satisfies SkippedMarketDecision;
+
+export const skippedIncomparableMarketDecision = {
+  id: 'fixture-market-incomparable-quotes',
+  dataSource: 'fixture',
+  chainId: 296,
+  ruleVersion: 'market-proof-v1',
+  baseline: 'SKIP',
+  action: 'SKIP',
+  reason: {
+    code: 'INCOMPARABLE_QUOTES',
+    message: 'The SaucerSwap route trades WHBAR and the Uniswap reference trades WETH. No equivalent wrapped asset was verified.',
+  },
+  settlement: 'NOT_SUBMITTED',
+} satisfies SkippedMarketDecision;

@@ -8,7 +8,7 @@ export interface SkippedMarketDecision {
   baseline: 'SKIP';
   action: 'SKIP';
   reason: {
-    code: 'TESTNET_DEPLOYMENT_UNAVAILABLE';
+    code: 'TESTNET_DEPLOYMENT_UNAVAILABLE' | 'INCOMPARABLE_QUOTES';
     message: string;
   };
   settlement: 'NOT_SUBMITTED';
