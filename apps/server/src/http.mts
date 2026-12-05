@@ -187,6 +187,52 @@ export async function buildHealthPayload(options: HttpServerOptions): Promise<He
   };
 }
 
+export function buildLlmsTxt(options: Pick<HttpServerOptions, 'manifest' | 'stagingUrl'>): string {
+  const baseUrl = options.stagingUrl.replace(/\/+$/, '');
+  const { manifest } = options;
+  const hederaCaip2 = `hedera:${manifest.network}`;
+  const researchAccount = manifest.accounts.research.accountId ?? 'pending-provisioning';
+
+  return [
+    '# Kantora',
+    '',
+    '> Autonomous Hedera DeFi research, market validation, and bounded trading service with x402 paid signal delivery.',
+    '',
+    '## Network & Settlement',
+    `- Base URL: ${baseUrl}`,
+    `- Hedera Network: ${hederaCaip2} (chainId ${String(manifest.chainId)})`,
+    `- Mirror Node: ${manifest.mirrorNodeUrl}`,
+    `- Research Recipient Account: ${researchAccount}`,
+    `- Supported Tokens: USDC (${manifest.tokens.usdc.tokenId}, ${String(manifest.tokens.usdc.decimals)} decimals), WHBAR (${manifest.tokens.whbar.tokenId}, ${String(manifest.tokens.whbar.decimals)} decimals)`,
+    '- Signal Serialization: `kantora.signal.v1` (canonical JSON signed with Ed25519)',
+    '',
+    '## Free Discovery & Read-Only Endpoints',
+    `- GET ${baseUrl}/health — service, database, worker, and ingestion source freshness status`,
+    `- GET ${baseUrl}/manifest — public Hedera network, tokens, SaucerSwap contracts, and provisioned agent accounts`,
+    `- GET ${baseUrl}/events — live ingested official announcements and confirmed wallet swaps`,
+    `- GET ${baseUrl}/events/{id} — single live event with primary source evidence`,
+    `- GET ${baseUrl}/decisions — published trading decisions`,
+    `- GET ${baseUrl}/decisions/{id} — single decision with auditable evidence links`,
+    `- GET ${baseUrl}/sources — live trusted news, X profile, and wallet sources`,
+    `- GET ${baseUrl}/sources/links — wallet-to-X attribution links with provenance`,
+    `- GET ${baseUrl}/research/offers — active x402 signal offers (asset, topic, price, paymentAsset, network, recipient, expiresAt)`,
+    `- GET ${baseUrl}/research/offers/{offerId} — details for a single signal offer`,
+    `- GET ${baseUrl}/research/keys — active and historical rotated Ed25519 verification keys`,
+    `- GET ${baseUrl}/research/keys/{keyId} — lookup a specific Ed25519 verification key`,
+    '',
+    '## Paid Signal Purchase Flow (x402 v2 over Hedera)',
+    `- Endpoint: POST ${baseUrl}/research/signals`,
+    '- Protocol: x402 v2 (`@x402/hedera` `exact` scheme settled via Blocky402 facilitator)',
+    '- Step 1: Call `GET /research/offers` to inspect available offers, price, asset, network, recipient, and expiry before paying.',
+    '- Step 2: Send `POST /research/signals` with `Content-Type: application/json`, an `Idempotency-Key` header, and JSON body `{"offerId":"<offerId>","buyer":"0.0.<account>","publicationPermission":true}`.',
+    '- Step 3: Receive HTTP `402` with a base64 `PAYMENT-REQUIRED` header advertising `scheme: "exact"`, `network`, `asset`, `amount`, `payTo`, and `extra.feePayer`.',
+    '- Step 4: Sign a Hedera `TransferTransaction` using `@x402/hedera` and retry `POST /research/signals` with the same `Idempotency-Key` and `PAYMENT-SIGNATURE` header.',
+    '- Step 5: Receive HTTP `200` with `PAYMENT-RESPONSE` settlement header, Ed25519-signed `signal` (`kantora.signal.v1`), `receipt`, and `verificationKey`.',
+    '- Safety guarantees: repeat requests by the same buyer with the same `Idempotency-Key` replay the purchased signal with zero extra charge; invalid or expired offers return `400`/`404`/`410` before settlement; verify signatures offline using `GET /research/keys`.',
+    '',
+  ].join('\n');
+}
+
 export function createKantoraHttpServer(options: HttpServerOptions): Server {
   const startedAtMs = options.startedAtMs ?? Date.now();
 
@@ -213,6 +259,16 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
 
     if (method !== 'GET' && method !== 'HEAD') {
       writeJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+
+    if (pathname === '/llms.txt') {
+      res.writeHead(200, {
+        'content-type': 'text/markdown; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      });
+      res.end(method === 'HEAD' ? undefined : buildLlmsTxt(options));
       return;
     }
 
