@@ -1,8 +1,36 @@
 # Testnet market evidence
 
-[Issue #4](https://github.com/SWOFART/Kantora/issues/4) uses the published Hedera deployment manifest. The SaucerSwap v2 Router and Quoter point to factory `0.0.1197038`. The original scan at block `0x29e76a4` found no pool. The factory now returns pool `0.0.11736691` for the same token IDs at 1,500 pips. [Pool in HashScan](https://hashscan.io/testnet/contract/0.0.11736691)
+[Issue #4](https://github.com/SWOFART/Kantora/issues/4) uses the published Hedera deployment manifest. The SaucerSwap v2 Router and Quoter point to factory `0.0.1197038`, which returns pool `0.0.11736691` for WHBAR and Circle USDC at 1,500 pips. [Pool in HashScan](https://hashscan.io/testnet/contract/0.0.11736691)
 
-## Reproduce the pinned quotes
+## Reproduce the WHBAR → USDC comparison
+
+Both quotes sell `10000000` base units (0.1 WHBAR) for nominal Circle testnet USDC. The Sepolia input is the Axelar representation backed by Hedera Testnet WHBAR. The two USDC tokens are Circle's deployments on their respective testnets. [Circle USDC addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses) · [Uniswap v4 Sepolia deployments](https://developers.uniswap.org/docs/protocols/v4/deployments#sepolia-11155111)
+
+| Input | SaucerSwap v2 execution quote | Uniswap v4 reference quote |
+| --- | --- | --- |
+| Network | Hedera Testnet `296` | Ethereum Sepolia `11155111` |
+| Quote block and time (UTC) | `0x29ef83c`, 2026-12-05 18:21:59 | `0xbb57c6`, 2026-12-05 19:15:36 |
+| Pool | `0x80a50f005517ff37550a9315fd8cd790b2bd1860` | `0x5d88708c69eab3a5f6939b6d987eaef1213fadb2704ba28e39d90968f1b7c49d` |
+| Router or quoter | `0x0000000000000000000000000000000000159398` | `0x68aFa8b853cAa7a2D40B0F6AEE5C4DbC147C8244` |
+| WHBAR (8 decimals) | `0x0000000000000000000000000000000000003ad2` | `0xdEEb71CA54fEc36543B9507E1d1D21Ad9c8B967d` |
+| USDC (6 decimals) | `0x0000000000000000000000000000000000068cda` | `0x1c7d4b196cb0c7b01d743fbc6116a902379c7238` |
+| Pool fee | 1,500 pips (0.15%) | 3,000 pips (0.30%) |
+| Quoted USDC out | `4073` (0.004073 USDC) | `4039` (0.004039 USDC) |
+| Confirmed USDC out | `4073` (0.004073 USDC) | Read-only quote |
+
+Reproduce the Hedera router simulation using the public calldata and block in [Kantora-funded execution](#kantora-funded-execution). For Sepolia, the pool key lists USDC first, so `zeroForOne` is `false` for WHBAR input. The read-only call requires no funded wallet.
+
+```sh
+cast call --rpc-url https://ethereum-sepolia-rpc.publicnode.com --block 0xbb57c6 \
+  0x68aFa8b853cAa7a2D40B0F6AEE5C4DbC147C8244 \
+  'quoteExactInputSingle(((address,address,uint24,int24,address),bool,uint128,bytes))(uint256,uint256)' \
+  '((0x1c7d4b196cb0c7b01d743fbc6116a902379c7238,0xdeeb71ca54fec36543b9507e1d1d21ad9c8b967d,3000,60,0x0000000000000000000000000000000000000000),false,10000000,0x)'
+# Expected 4039 USDC base units and 51886 simulated gas.
+```
+
+The team initialized the Sepolia price from the pinned Hedera ratio (4,073 USDC base units per 10,000,000 WHBAR base units), chose tick spacing `60` with no hooks, and seeded ticks `77700` to `78420` with 0.34675864 WHBAR and 0.013854 USDC. The quoted difference reflects the fees and price impact of two pools at separate blocks. This is a controlled integration reference whose initial price comes from SaucerSwap. The reference does not establish an independent price, settlement proceeds, or an arbitrage margin after network fees. [Uniswap initialization and liquidity receipt](https://sepolia.etherscan.io/tx/0x0573324885026318c0ade958f88c73cd040e642df3e2e9ce9910884b6bd0cedd) · [SaucerSwap settlement receipt](https://hashscan.io/testnet/transaction/0.0.11749713-1796494915-723228911)
+
+## Earlier quotes using different wrapped assets
 
 | Input | SaucerSwap v2 execution quote | Uniswap v4 reference quote |
 | --- | --- | --- |
@@ -80,27 +108,21 @@ for FEE in 50 100 500 1500 3000 10000; do
 done
 ```
 
-The **`INCOMPARABLE_QUOTES`** example in the [skipped decision fixture](../packages/contracts/fixtures/skipped-market-decision.mts) records the current outcome. A verified equivalent asset and usable liquidity on both venues are still required for the Trader's reference-price guard. [Circle USDC identifiers](https://www.circle.com/multi-chain-usdc/hedera) · [Chainlink testnet LINK identifiers](https://docs.chain.link/resources/link-token-contracts#hedera-testnet)
+The **`INCOMPARABLE_QUOTES`** example in the [skipped decision fixture](../packages/contracts/fixtures/skipped-market-decision.mts) covers the earlier WHBAR and WETH mismatch. The seeded WHBAR pool above provides a route for integration testing. A live reference-price guard still needs a price source and liquidity suitable for its intended decisions. [Circle USDC identifiers](https://www.circle.com/multi-chain-usdc/hedera) · [Chainlink testnet LINK identifiers](https://docs.chain.link/resources/link-token-contracts#hedera-testnet)
 
-## WHBAR reference on Sepolia
+## WHBAR bridge to Sepolia
 
-The smallest change is to keep the tested SaucerSwap route and use Axelar ITS to lock the same Hedera Testnet WHBAR (`0.0.15058`) and mint its representation on Sepolia. This keeps USDC and WHBAR as the two assets on both venues and preserves the existing Hedera execution evidence. A seeded Sepolia pool would provide a controlled integration reference with team-supplied liquidity.
+Axelar ITS registered Hedera Testnet WHBAR (`0.0.15058`) as a canonical token and deployed its representation on Sepolia. The Hedera token manager locked 0.75 test WHBAR, and the Sepolia token manager minted 0.75 WHBAR to the test wallet. [Canonical registration](https://hashscan.io/testnet/transaction/0.0.11749713-1796497576-884072384) · [Deployment message](https://testnet.axelarscan.io/gmp/0x7138d93c2d48ab5a27d9f580dd9605e870f5dcde85b47bec31232f3fbf9ac2a9) · [Transfer message](https://testnet.axelarscan.io/gmp/0x4311e69bee4f8a370f5eea321b1c5eb4c875e13addcd4e5d711c5a27e98cb071) · [Sepolia mint receipt](https://sepolia.etherscan.io/tx/0x49d37ee535e81c9dbb45e7a733a74ee615a78271ce7331fb00457b22ddd35c8d) · [Axelar canonical tokens](https://docs.axelar.dev/its/integrations/evm/canonical-tokens)
 
-| Preflight check | Result on 2026-12-05 |
-| --- | --- |
-| Canonical registration of Hedera WHBAR | Read-only simulation succeeded. Token ID `0xd84707193a28d7493f164175c7b7230131d1fb6a89d0dfb82beae16af3375817` |
-| Axelar ITS address on Sepolia | Predicted WHBAR `0xdEEb71CA54fEc36543B9507E1d1D21Ad9c8B967d`. Code at that address was empty. Confirm the registered address from ITS after deployment. |
-| Proposed Uniswap v4 pool | `0x5d88708c69eab3a5f6939b6d987eaef1213fadb2704ba28e39d90968f1b7c49d`. Circle USDC then bridged WHBAR in address order, 3,000 pips, tick spacing 60, zero hooks. Uninitialized at preflight. |
-| Bridge fee estimate | Approximately 0.199 test HBAR for remote deployment and 0.180 test HBAR for one transfer. These estimates cover relaying. Source-chain gas and the bridged WHBAR principal are additional. Re-estimate before sending. |
+Read `registeredTokenAddress` to verify the token mapping on both chains. The token ID is `0xd84707193a28d7493f164175c7b7230131d1fb6a89d0dfb82beae16af3375817`.
 
 ```sh
 cast call --rpc-url https://testnet.hashio.io/api \
-  --from 0x1b31235bbd6ba7968444db9afab75de778b3aeb3 \
-  0x83a93500d23Fbc3e82B410aD07A6a9F7A0670D66 \
-  'registerCanonicalInterchainToken(address)(bytes32)' 0x0000000000000000000000000000000000003ad2
-cast call --rpc-url https://sepolia.gateway.tenderly.co \
   0xB5FB4BE02232B1bBA4dC8f81dc24C26980dE9e3C \
-  'interchainTokenAddress(bytes32)(address)' 0xd84707193a28d7493f164175c7b7230131d1fb6a89d0dfb82beae16af3375817
+  'registeredTokenAddress(bytes32)(address)' 0xd84707193a28d7493f164175c7b7230131d1fb6a89d0dfb82beae16af3375817
+# 0x0000000000000000000000000000000000003ad2
+cast call --rpc-url https://ethereum-sepolia-rpc.publicnode.com \
+  0xB5FB4BE02232B1bBA4dC8f81dc24C26980dE9e3C \
+  'registeredTokenAddress(bytes32)(address)' 0xd84707193a28d7493f164175c7b7230131d1fb6a89d0dfb82beae16af3375817
+# 0xdEEb71CA54fEc36543B9507E1d1D21Ad9c8B967d
 ```
-
-After the test wallet has Sepolia ETH for gas and Circle Sepolia USDC for liquidity, register and deploy the canonical asset through ITS, bridge test WHBAR, and verify the resulting token address and decimals on both chains. Initialize the proposed v4 pool and seed liquidity around a documented initial ratio. Finally, pin a `WHBAR → USDC` exact-input quote for `0.1 WHBAR` alongside the existing SaucerSwap simulation and receipt. Record that the team supplied the reference liquidity. [Axelar canonical tokens](https://docs.axelar.dev/its/integrations/evm/canonical-tokens) · [Axelar fee estimation](https://docs.axelar.dev/gmp/gas/estimate-and-pay#estimate-its-fees) · [Uniswap v4 pool creation](https://developers.uniswap.org/docs/protocols/v4/guides/create-pool)
