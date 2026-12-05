@@ -75,3 +75,16 @@ node scripts/verify-signal.mjs \
   --signal ./signal.json \
   --keys "$BASE_URL/research/keys"
 ```
+
+## External x402 v2 buyer flow (`@x402/hedera` + Blocky402)
+
+`POST /research/signals` implements the standard x402 v2 header handshake (`PAYMENT-REQUIRED` on HTTP `402`, `PAYMENT-SIGNATURE` on retry, and `PAYMENT-RESPONSE` on HTTP `200`) settled through Blocky402 (`https://api.testnet.blocky402.com`):
+
+```sh
+# Purchase a live Research signal with an external Hedera testnet account
+KANTORA_API_URL="https://kantora.ikodo.dev" \
+OFFER_ID="offer:<event-id>" \
+HEDERA_BUYER_ACCOUNT_ID="0.0.<buyer>" \
+HEDERA_BUYER_PRIVATE_KEY="<ecdsa-hex-or-der-key>" \
+node scripts/x402-buy-signal.mjs
+```

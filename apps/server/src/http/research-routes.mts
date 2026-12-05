@@ -239,20 +239,34 @@ export function createResearchHttpHandler(
             : typeof body.idempotencyKey === 'string'
               ? body.idempotencyKey
               : '';
-
+        const paymentSignatureHeader = request.headers.get('payment-signature')?.trim() ?? '';
         const paymentProofRaw = body.paymentProof;
-        const purchaseRequest: ResearchSignalPurchaseRequest = {
-          offerId: typeof body.offerId === 'string' ? body.offerId : '',
-          buyer: typeof body.buyer === 'string' ? body.buyer : '',
-          idempotencyKey,
-          payloadHash: typeof body.payloadHash === 'string' ? body.payloadHash : '',
-          publicationPermission: body.publicationPermission === true,
-          ...(paymentProofRaw === undefined
-            ? {}
-            : { paymentProof: parseX402PaymentProof(paymentProofRaw) }),
-        };
+        const offerId = typeof body.offerId === 'string' ? body.offerId : '';
+        const buyer = typeof body.buyer === 'string' ? body.buyer : '';
+        const payloadHash = typeof body.payloadHash === 'string' ? body.payloadHash : '';
 
-        const result = await deps.x402Service.handlePurchaseRequest(purchaseRequest);
+        const result =
+          paymentProofRaw === undefined && deps.x402Service.hasFacilitator
+            ? await deps.x402Service.handleFacilitatorPurchaseRequest({
+                offerId,
+                ...(paymentSignatureHeader.length > 0 ? { paymentSignatureHeader } : {}),
+                ...(buyer.length > 0 ? { buyer } : {}),
+                ...(idempotencyKey.length > 0 ? { idempotencyKey } : {}),
+                ...(payloadHash.length > 0 ? { payloadHash } : {}),
+                publicationPermission: body.publicationPermission === true,
+                resourceUrl: request.url,
+              })
+            : await deps.x402Service.handlePurchaseRequest({
+                offerId,
+                buyer,
+                idempotencyKey,
+                payloadHash,
+                publicationPermission: body.publicationPermission === true,
+                ...(paymentProofRaw === undefined
+                  ? {}
+                  : { paymentProof: parseX402PaymentProof(paymentProofRaw) }),
+              } satisfies ResearchSignalPurchaseRequest);
+
         if (result.status === 402) {
           return jsonResponse(402, result, {
             'x-payment-protocol': 'x402',
@@ -260,10 +274,17 @@ export function createResearchHttpHandler(
             'x-payment-asset': result.offer.paymentAsset,
             'x-payment-amount': result.offer.priceBaseUnits,
             'x-payment-recipient': result.offer.recipient,
+            ...(result.paymentRequiredHeader === undefined
+              ? {}
+              : { 'payment-required': result.paymentRequiredHeader }),
           });
         }
         if (result.status === 200) {
-          return jsonResponse(200, result.body);
+          return jsonResponse(200, result.body, {
+            ...(result.paymentResponseHeader === undefined
+              ? {}
+              : { 'payment-response': result.paymentResponseHeader }),
+          });
         }
         return jsonResponse(result.status, { code: result.code, message: result.message });
       }
