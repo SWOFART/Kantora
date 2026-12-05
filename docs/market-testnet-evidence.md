@@ -81,3 +81,26 @@ done
 ```
 
 The **`INCOMPARABLE_QUOTES`** example in the [skipped decision fixture](../packages/contracts/fixtures/skipped-market-decision.mts) records the current outcome. A verified equivalent asset and usable liquidity on both venues are still required for the Trader's reference-price guard. [Circle USDC identifiers](https://www.circle.com/multi-chain-usdc/hedera) · [Chainlink testnet LINK identifiers](https://docs.chain.link/resources/link-token-contracts#hedera-testnet)
+
+## WHBAR reference on Sepolia
+
+The smallest change is to keep the tested SaucerSwap route and use Axelar ITS to lock the same Hedera Testnet WHBAR (`0.0.15058`) and mint its representation on Sepolia. This keeps USDC and WHBAR as the two assets on both venues and preserves the existing Hedera execution evidence. A seeded Sepolia pool would provide a controlled integration reference with team-supplied liquidity.
+
+| Preflight check | Result on 2026-12-05 |
+| --- | --- |
+| Canonical registration of Hedera WHBAR | Read-only simulation succeeded. Token ID `0xd84707193a28d7493f164175c7b7230131d1fb6a89d0dfb82beae16af3375817` |
+| Axelar ITS address on Sepolia | Predicted WHBAR `0xdEEb71CA54fEc36543B9507E1d1D21Ad9c8B967d`. Code at that address was empty. Confirm the registered address from ITS after deployment. |
+| Proposed Uniswap v4 pool | `0x5d88708c69eab3a5f6939b6d987eaef1213fadb2704ba28e39d90968f1b7c49d`. Circle USDC then bridged WHBAR in address order, 3,000 pips, tick spacing 60, zero hooks. Uninitialized at preflight. |
+| Bridge fee estimate | Approximately 0.199 test HBAR for remote deployment and 0.180 test HBAR for one transfer. These estimates cover relaying. Source-chain gas and the bridged WHBAR principal are additional. Re-estimate before sending. |
+
+```sh
+cast call --rpc-url https://testnet.hashio.io/api \
+  --from 0x1b31235bbd6ba7968444db9afab75de778b3aeb3 \
+  0x83a93500d23Fbc3e82B410aD07A6a9F7A0670D66 \
+  'registerCanonicalInterchainToken(address)(bytes32)' 0x0000000000000000000000000000000000003ad2
+cast call --rpc-url https://sepolia.gateway.tenderly.co \
+  0xB5FB4BE02232B1bBA4dC8f81dc24C26980dE9e3C \
+  'interchainTokenAddress(bytes32)(address)' 0xd84707193a28d7493f164175c7b7230131d1fb6a89d0dfb82beae16af3375817
+```
+
+After the test wallet has Sepolia ETH for gas and Circle Sepolia USDC for liquidity, register and deploy the canonical asset through ITS, bridge test WHBAR, and verify the resulting token address and decimals on both chains. Initialize the proposed v4 pool and seed liquidity around a documented initial ratio. Finally, pin a `WHBAR → USDC` exact-input quote for `0.1 WHBAR` alongside the existing SaucerSwap simulation and receipt. Record that the team supplied the reference liquidity. [Axelar canonical tokens](https://docs.axelar.dev/its/integrations/evm/canonical-tokens) · [Axelar fee estimation](https://docs.axelar.dev/gmp/gas/estimate-and-pay#estimate-its-fees) · [Uniswap v4 pool creation](https://developers.uniswap.org/docs/protocols/v4/guides/create-pool)
