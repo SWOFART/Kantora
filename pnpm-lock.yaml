@@ -32,6 +32,12 @@ importers:
       '@kantora/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@x402/core':
+        specifier: 2.33.0
+        version: 2.33.0
+      '@x402/hedera':
+        specifier: 2.33.0
+        version: 2.33.0(protobufjs@8.6.6)
       ethers:
         specifier: 6.16.0
         version: 6.16.0
@@ -107,6 +113,15 @@ packages:
     engines: {node: '>=6'}
     hasBin: true
 
+  '@hiero-ledger/cryptography@1.23.0':
+    resolution: {integrity: sha512-WcLntFBbY3t4oDBZrnzCQts6xPEw9lgXy/76G7F+m4H6oGU8FDE+9cqzW0J72YV/IF3HR1S6Xt8kgxKvUt6+dA==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      expo-crypto: '*'
+    peerDependenciesMeta:
+      expo-crypto:
+        optional: true
+
   '@hiero-ledger/cryptography@1.24.0':
     resolution: {integrity: sha512-1Mb/gfmmzrGvR+W+QNlHk6fWnbUxm/ytEBjFLwpA1IY1tiZDNmxoVED4oAKYOLJVvm4zL2P5NbPvdF/VExX5cA==}
     engines: {node: '>=20.19.0'}
@@ -116,9 +131,19 @@ packages:
       expo-crypto:
         optional: true
 
+  '@hiero-ledger/proto@2.32.0':
+    resolution: {integrity: sha512-tyA4kcRhPM5lvLnpb1n3SDoyTfgnbwCEWk6U5rReWE20+Gjw+Cgx84gy2+FgZe9PPrp1gC791tD1tribxEf64g==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      protobufjs: ^8.6.6
+
   '@hiero-ledger/proto@2.32.1':
     resolution: {integrity: sha512-dnkFnanZrd5iHo7tWh12dYL3pqDUqIAk2KRgwU8HtX9SA8InugUvcyFvY0kFZIn9n54Sc07RzxY8WkSSU1+fMQ==}
     engines: {node: '>=10.0.0'}
+
+  '@hiero-ledger/sdk@2.90.1':
+    resolution: {integrity: sha512-BLBGDoTkRutkgbHteSVjWL8NebP6QUbcruwelzJK9OUDw1PKmaoB3dt6Q7q55Npw9m+qG7asHKNWgUlBl6t1LA==}
+    engines: {node: '>=18.0.0'}
 
   '@hiero-ledger/sdk@2.91.0':
     resolution: {integrity: sha512-acxSFE/8Xp2XWVDjq4ks/2SFQESqwPJzwN2046QpC4QF8IM6V6Ss7rTmURBl56GwKP8yW4bkcmltCjyimMjX4w==}
@@ -296,6 +321,12 @@ packages:
     resolution: {integrity: sha512-XSZmOtMUbWCBIM+2BK134FyMFxmll1mW2mPLk/PSwYQYzGIPMgJAqL929U4qXVizLv7Xq5b7r41/o7Ombuwk0g==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
 
+  '@x402/core@2.33.0':
+    resolution: {integrity: sha512-F25PMAxQjcxvqg9ZqpQlyevOhvY2nRRkXBaRIP02wnG2fmVKjEMjChW3t22QBom8HmLolUJf3JfKNW+BmjPqHA==}
+
+  '@x402/hedera@2.33.0':
+    resolution: {integrity: sha512-oCW2V8qqkiizv2F9bEedsQy7E+WZOjfP9Toa/puCvxliGWgIuwcaMKGqFLSgPFaQFS6Cel37Ph9fB+3z7S9H0w==}
+
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
     peerDependencies:
@@ -319,6 +350,10 @@ packages:
   ansi-styles@4.3.0:
     resolution: {integrity: sha512-zbB9rCJAT1rbjiVDb2hqKFHNYLxgtk8NURxZ3IZwD3F6NtxbXZQCnnSi1Lkx+IDohdPlFp222wVALIheZJQSEg==}
     engines: {node: '>=8'}
+
+  asn1js@3.0.6:
+    resolution: {integrity: sha512-UOCGPYbl0tv8+006qks/dTgV9ajs97X2p0FAbyS2iyCRrmLSRolDaHdp+v/CLgnzHc3fVB+CwYiUmei7ndFcgA==}
+    engines: {node: '>=12.0.0'}
 
   asn1js@4.0.0:
     resolution: {integrity: sha512-81NlooYbXCbBWL2+p1/ivGyT4AR2+bnfKYlPq/3rCoIPJSuLbdS8G70XYt561wOJnbaYfBS2HQDMENaX5hM2vA==}
@@ -692,6 +727,13 @@ packages:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
 
+  pvtsutils@1.3.6:
+    resolution: {integrity: sha512-PLgQXQ6H2FWCaeRak8vvk1GW462lMxB5s3Jm673N82zI4vqtVUPuZdffdZbPDFRoU8kAhItWFtPCWiPpp4/EDg==}
+
+  pvutils@1.2.0:
+    resolution: {integrity: sha512-BbubeCEyTuQjVMakvJQ/Sxbc93F2pwmbsxONT/ZRrwU7Ua38d8unYTwXpTVLAKJ4BDuH9IGztCjQcd/N/39Dvg==}
+    engines: {node: '>=16.0.0'}
+
   qified@0.10.1:
     resolution: {integrity: sha512-+Owyggi9IxT1ePKGafcI87ubSmxol6smwJ+RAHDQlx9+9cPwFWDiKFFCPuWhr9ignlGpZ9vDQLw67N4dcTVFEA==}
     engines: {node: '>=20'}
@@ -769,6 +811,9 @@ packages:
   tslib@2.7.0:
     resolution: {integrity: sha512-gLXCKdN1/j47AiHiOkJN69hJmcbGTHI0ImLmbYLHykhgeN0jVGola9yVjFgzCUklsZQMW55o+dW7IXv3RCXDzA==}
 
+  tslib@2.9.1:
+    resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
+
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
     engines: {node: '>= 0.8.0'}
@@ -842,6 +887,9 @@ packages:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@adraffy/ens-normalize@1.10.1': {}
@@ -904,6 +952,17 @@ snapshots:
       protobufjs: 7.6.6
       yargs: 17.7.3
 
+  '@hiero-ledger/cryptography@1.23.0':
+    dependencies:
+      '@noble/ciphers': 2.2.0
+      '@noble/curves': 2.2.0
+      '@noble/hashes': 2.2.0
+      '@scure/base': 2.2.0
+      '@scure/bip32': 2.2.0
+      asn1js: 3.0.6
+      bignumber.js: 11.1.2
+      forge-light: 1.1.4
+
   '@hiero-ledger/cryptography@1.24.0':
     dependencies:
       '@noble/ciphers': 2.2.0
@@ -915,10 +974,35 @@ snapshots:
       bignumber.js: 11.1.2
       forge-light: 1.1.4
 
+  '@hiero-ledger/proto@2.32.0(protobufjs@8.6.6)':
+    dependencies:
+      long: 5.3.2
+      protobufjs: 8.6.6
+
   '@hiero-ledger/proto@2.32.1':
     dependencies:
       long: 5.3.2
       protobufjs: 8.6.6
+
+  '@hiero-ledger/sdk@2.90.1':
+    dependencies:
+      '@grpc/grpc-js': 1.13.6
+      '@hiero-ledger/cryptography': 1.23.0
+      '@hiero-ledger/proto': 2.32.0(protobufjs@8.6.6)
+      bignumber.js: 11.1.2
+      crypto-js: 4.2.0
+      ethers: 6.16.0
+      js-base64: 3.7.4
+      long: 5.3.2
+      pino: 10.1.0
+      pino-pretty: 13.0.0
+      protobufjs: 8.6.6
+      rfc4648: 1.5.3
+      utf8: 3.0.0
+    transitivePeerDependencies:
+      - bufferutil
+      - expo-crypto
+      - utf-8-validate
 
   '@hiero-ledger/sdk@2.91.0':
     dependencies:
@@ -1125,6 +1209,21 @@ snapshots:
       '@typescript-eslint/types': 8.74.0
       eslint-visitor-keys: 5.0.1
 
+  '@x402/core@2.33.0':
+    dependencies:
+      zod: 4.6.7
+
+  '@x402/hedera@2.33.0(protobufjs@8.6.6)':
+    dependencies:
+      '@hiero-ledger/proto': 2.32.0(protobufjs@8.6.6)
+      '@hiero-ledger/sdk': 2.90.1
+      '@x402/core': 2.33.0
+    transitivePeerDependencies:
+      - bufferutil
+      - expo-crypto
+      - protobufjs
+      - utf-8-validate
+
   acorn-jsx@5.3.2(acorn@8.19.0):
     dependencies:
       acorn: 8.19.0
@@ -1145,6 +1244,12 @@ snapshots:
   ansi-styles@4.3.0:
     dependencies:
       color-convert: 2.0.1
+
+  asn1js@3.0.6:
+    dependencies:
+      pvtsutils: 1.3.6
+      pvutils: 1.2.0
+      tslib: 2.9.1
 
   asn1js@4.0.0:
     dependencies:
@@ -1530,6 +1635,12 @@ snapshots:
 
   punycode@2.3.1: {}
 
+  pvtsutils@1.3.6:
+    dependencies:
+      tslib: 2.9.1
+
+  pvutils@1.2.0: {}
+
   qified@0.10.1:
     dependencies:
       hookified: 2.2.0
@@ -1592,6 +1703,8 @@ snapshots:
 
   tslib@2.7.0: {}
 
+  tslib@2.9.1: {}
+
   type-check@0.4.0:
     dependencies:
       prelude-ls: 1.2.1
@@ -1651,3 +1764,5 @@ snapshots:
       yargs-parser: 21.1.1
 
   yocto-queue@0.1.0: {}
+
+  zod@4.6.7: {}

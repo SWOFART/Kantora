@@ -76,7 +76,7 @@ function writeRead(res: ServerResponse, method: string, status: number, body: un
 }
 
 const sourcePaths = new Set(['/sources', '/sources/links', '/sources/x', '/sources/wallet', '/sources/feed']);
-const maxSourceBodyBytes = 32_768;
+const maxSourceBodyBytes = 65_536;
 
 function isDelegatedResearchPath(pathname: string): boolean {
   return (
@@ -93,7 +93,7 @@ function isDelegatedResearchPath(pathname: string): boolean {
 
 async function sourceRequest(req: IncomingMessage, url: string, method: string): Promise<Request | undefined> {
   const headers = new Headers();
-  for (const name of ['authorization', 'content-type', 'idempotency-key']) {
+  for (const name of ['authorization', 'content-type', 'idempotency-key', 'payment-signature']) {
     const value = req.headers[name];
     if (typeof value === 'string') {
       headers.set(name, value);

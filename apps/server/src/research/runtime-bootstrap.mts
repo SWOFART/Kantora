@@ -40,6 +40,10 @@ export interface ResearchRuntimeConfig {
   offerValiditySeconds: number;
   offerTtlSeconds: number;
   recipientAccountId: string | null;
+  x402FacilitatorUrl: string;
+  x402FacilitatorApiKey?: string;
+  x402FacilitatorFeePayer?: string;
+  x402SettlementTimeoutMs: number;
 }
 
 export interface PublishEligibleOffersOptions {
@@ -148,6 +152,11 @@ export function validateResearchRuntimeConfig(config: ResearchRuntimeConfig): Re
   if (config.recipientAccountId !== null) {
     readWalletOrTokenAddress(config.recipientAccountId, 'RESEARCH_RECIPIENT_ACCOUNT_ID');
   }
+  readHttpUrl(config.x402FacilitatorUrl, 'X402_FACILITATOR_URL');
+  if (config.x402FacilitatorFeePayer !== undefined) {
+    readWalletOrTokenAddress(config.x402FacilitatorFeePayer, 'X402_FACILITATOR_FEE_PAYER');
+  }
+  readPositiveInteger(config.x402SettlementTimeoutMs, 'X402_SETTLEMENT_TIMEOUT_MS');
   return config;
 }
 

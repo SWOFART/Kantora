@@ -148,6 +148,15 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     recipientAccountId:
       readOptionalEnv('RESEARCH_RECIPIENT_ACCOUNT_ID') ??
       hederaManifest.accounts.research.accountId,
+    x402FacilitatorUrl:
+      readOptionalEnv('X402_FACILITATOR_URL') ?? 'https://api.testnet.blocky402.com',
+    ...(readOptionalEnv('X402_FACILITATOR_API_KEY') === undefined
+      ? {}
+      : { x402FacilitatorApiKey: readOptionalEnv('X402_FACILITATOR_API_KEY') }),
+    ...(readOptionalEnv('X402_FACILITATOR_FEE_PAYER') === undefined
+      ? {}
+      : { x402FacilitatorFeePayer: readOptionalEnv('X402_FACILITATOR_FEE_PAYER') }),
+    x402SettlementTimeoutMs: readIntEnv('X402_SETTLEMENT_TIMEOUT_MS', 120_000, 10_000, 300_000),
   });
 
   return {
