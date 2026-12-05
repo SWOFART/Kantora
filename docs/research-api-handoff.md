@@ -21,6 +21,7 @@ This document provides Person B's handoff material for the TypeScript frontend (
 
 | Method & path | Auth | Purpose |
 | --- | --- | --- |
+| `GET /llms.txt` | Public read-only | Machine-readable Markdown API & x402 discovery guide for external AI agents |
 | `GET /sources` | Public read-only | List trusted sources (`?dataSource=live\|fixture`) |
 | `GET /sources/links` | Public read-only | List wallet-to-X attribution links with provenance |
 | `GET /sources/health` | Public read-only | Inspect source cursors, freshness, and degraded feeds |

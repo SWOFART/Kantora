@@ -69,6 +69,23 @@ test('GET /health and GET /manifest return clean public JSON without secrets', a
     const manifestBody = await manifestRes.json();
     assert.equal(manifestBody.saucerSwap.routerId, '0.0.1414040');
 
+    const llmsRes = await fetch(`${baseUrl}/llms.txt`);
+    assert.equal(llmsRes.status, 200);
+    assert.match(llmsRes.headers.get('content-type') ?? '', /^text\/markdown/i);
+    const llmsText = await llmsRes.text();
+    assert(!/private|secret|password|DATABASE_URL/i.test(llmsText));
+    assert(llmsText.includes('https://kantora.ikodo.dev/research/offers'));
+    assert(llmsText.includes('POST https://kantora.ikodo.dev/research/signals'));
+    assert(llmsText.includes('https://kantora.ikodo.dev/research/keys'));
+    assert(llmsText.includes('hedera:testnet'));
+    assert(llmsText.includes('0.0.429274'));
+    assert(llmsText.includes('PAYMENT-REQUIRED'));
+    assert(llmsText.includes('PAYMENT-SIGNATURE'));
+
+    const llmsHeadRes = await fetch(`${baseUrl}/llms.txt`, { method: 'HEAD' });
+    assert.equal(llmsHeadRes.status, 200);
+    assert.equal(await llmsHeadRes.text(), '');
+
     const postRes = await fetch(`${baseUrl}/health`, { method: 'POST' });
     assert.equal(postRes.status, 405);
   } finally {
