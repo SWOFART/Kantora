@@ -286,3 +286,115 @@ test('HederaMirrorX402Verifier confirms HTS and HBAR payments and rejects underp
     (err) => err instanceof X402SettlementVerificationError && err.code === 'TX_NOT_CONFIRMED',
   );
 });
+
+test('CoinDesk RSS poller sends User-Agent, honors ETag 304 Not Modified, and backs off on HTTP 429', async () => {
+  const store = new InMemoryDurableIngestionStore();
+  const cache = new Map();
+  const source = {
+    id: 'src:feed:live:coindesk-cache-test',
+    dataSource: 'live',
+    kind: 'official_feed',
+    provider: 'coindesk_rss',
+    feedUrl: 'https://www.coindesk.com/arc/outboundfeeds/rss/',
+    createdAt: '2026-12-01T09:00:00Z',
+    updatedAt: '2026-12-01T09:00:00Z',
+  };
+  const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+  <rss version="2.0"><channel><item>
+    <title>Hedera Enterprise Integration Live</title>
+    <link>https://www.coindesk.com/tech/2026/12/05/hedera-live/</link>
+    <guid>g-live-1</guid>
+    <pubDate>Sat, 05 Dec 2026 10:00:00 GMT</pubDate>
+  </item></channel></rss>`;
+
+  let callCount = 0;
+  const seenHeaders = [];
+  const fetchImpl = (_url, init) => {
+    callCount += 1;
+    const headers = new globalThis.Headers(init?.headers);
+    seenHeaders.push({
+      userAgent: headers.get('user-agent'),
+      ifNoneMatch: headers.get('if-none-match'),
+    });
+
+    if (callCount === 1) {
+      return Promise.resolve(
+        new globalThis.Response(rssXml, {
+          status: 200,
+          headers: { etag: '"coindesk-v1"' },
+        }),
+      );
+    }
+    if (callCount === 2) {
+      return Promise.resolve(new globalThis.Response(null, { status: 304 }));
+    }
+    if (callCount === 3) {
+      return Promise.resolve(
+        new globalThis.Response('Too Many Requests', {
+          status: 429,
+          headers: { 'retry-after': '90' },
+        }),
+      );
+    }
+    return Promise.resolve(new globalThis.Response(null, { status: 304 }));
+  };
+
+  // 1. Initial 200 populates event, cursor, and ETag cache.
+  const first = await pollCoinDeskRssSource({
+    source,
+    store,
+    observedAt: '2026-12-05T10:01:00Z',
+    fetchImpl,
+    cache,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.persisted?.inserted.length, 1);
+  assert.match(seenHeaders[0]?.userAgent ?? '', /KantoraResearchBot/);
+  assert.equal(seenHeaders[0]?.ifNoneMatch, null);
+
+  // 2. Next poll sends If-None-Match and treats 304 as healthy without losing cursor.
+  const second = await pollCoinDeskRssSource({
+    source,
+    store,
+    observedAt: '2026-12-05T10:02:00Z',
+    fetchImpl,
+    cache,
+  });
+  assert.equal(second.ok, true);
+  assert.equal(seenHeaders[1]?.ifNoneMatch, '"coindesk-v1"');
+  assert.equal(await store.getCursor(source.id), '2026-12-05T10:00:00.000Z');
+
+  // 3. HTTP 429 with Retry-After: 90 marks backoff until 10:04:30Z.
+  const rateLimited = await pollCoinDeskRssSource({
+    source,
+    store,
+    observedAt: '2026-12-05T10:03:00Z',
+    fetchImpl,
+    cache,
+  });
+  assert.equal(rateLimited.ok, false);
+  assert.equal(callCount, 3);
+
+  // 4. Poll during backoff window skips network call instead of extending 429 ban.
+  const skipped = await pollCoinDeskRssSource({
+    source,
+    store,
+    observedAt: '2026-12-05T10:04:00Z',
+    fetchImpl,
+    cache,
+  });
+  assert.equal(skipped.ok, false);
+  assert.match(skipped.errorMessage ?? '', /backing off until 2026-12-05T10:04:30\.000Z/);
+  assert.equal(callCount, 3);
+
+  // 5. After backoff expires, polling resumes and recovers to healthy.
+  const recovered = await pollCoinDeskRssSource({
+    source,
+    store,
+    observedAt: '2026-12-05T10:05:00Z',
+    fetchImpl,
+    cache,
+  });
+  assert.equal(recovered.ok, true);
+  assert.equal(callCount, 4);
+});
