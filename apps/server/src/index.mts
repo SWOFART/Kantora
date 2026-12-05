@@ -233,7 +233,8 @@ async function start(): Promise<void> {
       ...(keyRing === undefined ? {} : { keyRing }),
       liveSourcesOnly: true,
       resolveAuthContext: createOwnerAuthResolver(config.ownerApiToken),
-      protectedBuyer: config.hederaManifest.accounts.trader.accountId ?? undefined,
+      protectedBuyers: [config.hederaManifest.accounts.trader.accountId, config.hederaManifest.accounts.trader.evmAddress]
+        .filter((entry) => entry !== null),
       putDirectPolicy: (author, input) => direct.putPolicy(author, input, new Date()),
       ...(topUps === undefined ? {} : { createTopUp: (input: unknown) => topUps.schedule(input) }),
     }),

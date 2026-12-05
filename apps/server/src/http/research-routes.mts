@@ -1,4 +1,5 @@
 import {
+  normalizeChainAddress,
   readDataSource,
   readNonEmptyString,
   readObject,
@@ -24,7 +25,7 @@ export interface ResearchHttpDependencies {
   x402Service?: ResearchX402Service;
   keyRing?: ResearchKeyRing;
   liveSourcesOnly?: boolean;
-  protectedBuyer?: string;
+  protectedBuyers?: readonly string[];
   putDirectPolicy?: (author: string, policy: unknown) => Promise<unknown>;
   createTopUp?: (body: unknown) => Promise<unknown>;
   resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
@@ -85,6 +86,7 @@ export function createResearchHttpHandler(
     return auth;
   }
   const sourceScope = (input: unknown) => readSourceScope(input, deps.liveSourcesOnly ?? false);
+  const protectedBuyers = new Set(deps.protectedBuyers?.map(normalizeChainAddress));
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -245,7 +247,11 @@ export function createResearchHttpHandler(
       // --- x402 Paid Research Signal Purchase route ---
       if (method === 'POST' && pathname === '/research/signals' && deps.x402Service !== undefined) {
         const body = await parseJsonBody(request);
-        if (deps.protectedBuyer !== undefined && body.buyer === deps.protectedBuyer) await requireOwner(request);
+        const authorizeBuyer = async (buyer: string) => {
+          if (protectedBuyers.has(buyer) && (await deps.resolveAuthContext(request)).role !== 'owner') {
+            throw new SourceAuthorizationError('Owner authentication is required for the Trader payer');
+          }
+        };
         const idempotencyKeyHeader = request.headers.get('idempotency-key');
         const idempotencyKey =
           idempotencyKeyHeader !== null && idempotencyKeyHeader.trim().length > 0
@@ -269,7 +275,7 @@ export function createResearchHttpHandler(
                 ...(payloadHash.length > 0 ? { payloadHash } : {}),
                 publicationPermission: body.publicationPermission === true,
                 resourceUrl: request.url,
-              })
+              }, { authorizeBuyer })
             : await deps.x402Service.handlePurchaseRequest({
                 offerId,
                 buyer,
@@ -279,7 +285,7 @@ export function createResearchHttpHandler(
                 ...(paymentProofRaw === undefined
                   ? {}
                   : { paymentProof: parseX402PaymentProof(paymentProofRaw) }),
-              } satisfies ResearchSignalPurchaseRequest);
+              } satisfies ResearchSignalPurchaseRequest, { authorizeBuyer });
 
         if (result.status === 402) {
           return jsonResponse(402, result, {
