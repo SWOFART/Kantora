@@ -48,7 +48,10 @@ export interface HederaMirrorAccountTransfer {
 
 export interface HederaMirrorTransaction {
   transaction_id: string;
+  nonce?: number;
+  scheduled?: boolean;
   consensus_timestamp: string;
+  parent_consensus_timestamp?: string | null;
   result: string;
   charged_tx_fee?: number | string;
   token_transfers?: readonly HederaMirrorTokenTransfer[];

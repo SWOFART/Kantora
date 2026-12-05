@@ -34,6 +34,7 @@ export function createTopUpRunner(options: {
   mirrorUrl: string;
   paused: () => boolean;
   now?: () => Date;
+  fetchImpl?: typeof fetch;
 }) {
   const { db, treasury, paused } = options;
   const reserve = readHederaEntityId(options.reserve, 'prefunded reserve');
@@ -43,11 +44,12 @@ export function createTopUpRunner(options: {
   const cap = BigInt(readPositiveBaseUnits(options.perTransferBaseUnits, 'top-up amount cap'));
   const daily = BigInt(readPositiveBaseUnits(options.dailyBaseUnits, 'top-up daily cap'));
   const now = options.now ?? (() => new Date());
+  const fetchImpl = options.fetchImpl ?? fetch;
   const key = options.privateKey === undefined ? undefined : PrivateKey.fromStringDer(options.privateKey);
   const client = key === undefined ? undefined : Client.forTestnet().setOperator(reserve, key);
   const mirror = createHederaMirrorClient({
     baseUrl: options.mirrorUrl,
-    fetchImpl: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000), redirect: 'error' }),
+    fetchImpl: (input, init) => fetchImpl(input, { ...init, signal: AbortSignal.timeout(10_000), redirect: 'error' }),
   });
   const scope = { network: 'hedera-testnet', payer: reserve };
   const destination = { ...scope, payer: recipient };
@@ -56,7 +58,7 @@ export function createTopUpRunner(options: {
   async function ensureFunding() {
     for (const role of [scope, destination]) {
       if (await treasury.readPause(role) !== undefined) continue;
-      const response = await fetch(`${options.mirrorUrl.replace(/\/$/, '')}/api/v1/accounts/${role.payer}`, {
+      const response = await fetchImpl(`${options.mirrorUrl.replace(/\/$/, '')}/api/v1/accounts/${role.payer}`, {
         signal: AbortSignal.timeout(10_000), redirect: 'error',
       });
       if (!response.ok) throw new Error('Top-up account could not be verified');

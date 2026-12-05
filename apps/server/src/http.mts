@@ -145,6 +145,15 @@ export async function buildHealthPayload(options: HttpServerOptions): Promise<He
   const worker = options.worker.getSnapshot();
   const startedAtMs = options.startedAtMs ?? nowMs;
 
+  if (db.connected && db.appliedMigrations > 0 && worker.lastSuccessfulCycleAt === null) {
+    const { rows } = await options.pool.query<{ completed_at: Date }>(
+      `SELECT completed_at FROM worker_cycles
+       WHERE status IN ('ok', 'paused') AND completed_at IS NOT NULL
+       ORDER BY completed_at DESC LIMIT 1`,
+    );
+    worker.lastSuccessfulCycleAt = rows.at(0)?.completed_at.toISOString() ?? null;
+  }
+
   let ingestion: IngestionHealthSummary | undefined;
   if (db.connected && options.ingestionStore !== undefined) {
     const [registeredSources, cursorStates] = await Promise.all([

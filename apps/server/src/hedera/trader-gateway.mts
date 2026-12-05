@@ -82,8 +82,8 @@ export function createHederaTraderGateway(deps: {
   const rpc = createReadOnlyRpc(config.rpcUrl, deps.fetchImpl);
   const scope = { network: NETWORK, payer: config.payer };
 
-  async function mirrorResult(transactionId: string): Promise<HederaMirrorTransaction | undefined> {
-    const tx = await mirror.fetchTransactionById(transactionId);
+  async function mirrorResult(transactionId: string, includeChildTokenTransfers = false): Promise<HederaMirrorTransaction | undefined> {
+    const tx = await mirror.fetchTransactionById(transactionId, { includeChildTokenTransfers });
     if (tx === null || normalizeHederaMirrorTxId(tx.transaction_id) !== normalizeHederaMirrorTxId(transactionId)) {
       return undefined;
     }
@@ -184,7 +184,7 @@ export function createHederaTraderGateway(deps: {
     if (state === undefined || state.status === 'RESERVED') return { status: 'UNKNOWN' };
     if (state.status === 'FAILED') return { status: 'FAILED', reason: 'SWAP_FAILED' };
     if (state.transactionId !== intent.transactionId) return { status: 'UNKNOWN' };
-    const tx = await mirrorResult(state.transactionId);
+    const tx = await mirrorResult(state.transactionId, true);
     if (tx === undefined) return { status: 'UNKNOWN' };
     const actualFee = readMirrorUnits(tx.charged_tx_fee);
     const settledAt = consensusTime(tx.consensus_timestamp);
@@ -257,6 +257,13 @@ export function createHederaTraderGateway(deps: {
       }
       const deadline = Math.floor(Date.parse(intent.deadline) / 1000) * 1000;
       if (!Number.isFinite(deadline) || deadline <= now().getTime()) {
+        const reservationKey = swapKey(intent);
+        let held = await treasury.read(reservationKey);
+        if (held?.status === 'RESERVED') {
+          await treasury.releaseUnstaged(reservationKey, now());
+          held = await treasury.read(reservationKey);
+        }
+        if (held?.status === 'PENDING' || held?.status === 'CONFIRMED') return verifySwap(intent);
         return { status: 'FAILED', reason: 'SWAP_DEADLINE_EXPIRED' };
       }
       const amount = BigInt(readPositiveBaseUnits(intent.quote.amountInBaseUnits, 'swap input'));

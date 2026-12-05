@@ -254,6 +254,19 @@ export class PostgresTreasuryStore {
     return rows.map(readReservation);
   }
 
+  async releaseUnstaged(key: IntentKey, settledAt: Date): Promise<void> {
+    await this.#db.withTransaction(async (tx) => {
+      await lockFunding(tx, key);
+      await tx.query(
+        `UPDATE treasury_intents SET status = 'failed', settled_at = $5,
+           actual_debit_base_units = '0', actual_fee_base_units = '0', updated_at = NOW()
+         WHERE network = $1 AND payer = $2 AND operation = $3 AND idempotency_key = $4
+           AND status = 'reserved' AND tx_id IS NULL`,
+        [...scopeParams(key), key.operation, key.idempotencyKey, settledAt.toISOString()],
+      );
+    });
+  }
+
   async read(key: IntentKey): Promise<TreasuryReservation | undefined> {
     const { rows } = await this.#db.query<IntentRow>(
       `SELECT * FROM treasury_intents WHERE network = $1 AND payer = $2
