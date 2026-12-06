@@ -26,30 +26,20 @@ The public event and decision responses carry the `X-Kantora-Trader-Version: kan
 ## Public HTTPS walkthrough
 
 ```sh
-BASE_URL=https://kantora.ikodo.dev
+BASE_URL=https://kantora.kapustazh.dev
 curl -fsS -i "$BASE_URL/events"
 curl -fsS "$BASE_URL/decisions"
-curl -fsS -i "$BASE_URL/decisions/decision%3Alive%3Aevt%3Arss%3Alive%3Aeda0c9c2474d9343"
+curl -fsS -i "$BASE_URL/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0"
+curl -fsS "$BASE_URL/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796515989-317019090%3A0"
 curl -sS -i "$BASE_URL/research/offers"
 node scripts/verify-staging-walkthrough.mjs "$BASE_URL"
 node scripts/verify-staging-walkthrough.mjs "$BASE_URL" --require-research-contract
 node scripts/verify-signal.mjs --fixture
 node scripts/run-c-acceptance.mjs --fixture
-node scripts/run-c-acceptance.mjs --live "$BASE_URL" '<executed-id>' '<skipped-id>'
+node scripts/run-c-acceptance.mjs --live "$BASE_URL" 'decision:live:evt:hedera:live:0.0.11749713-1796516047-974265727:0' 'decision:live:evt:hedera:live:0.0.11749713-1796515989-317019090:0'
 ```
 
-The example URL returned a live RSS-backed `CANDIDATE` on 2026-12-05. If the deployment changes, take a current ID from `/decisions` and encode it with `encodeURIComponent`. A candidate has the following response shape.
-
-```json
-{
-  "decision": {
-    "id": "decision:live:evt:rss:live:eda0c9c2474d9343",
-    "dataSource": "live",
-    "eventId": "evt:rss:live:eda0c9c2474d9343",
-    "status": "CANDIDATE"
-  }
-}
-```
+A pending candidate returns HTTP 200 with a stable decision ID and status `CANDIDATE`. Poll its detail URL to observe the outcome.
 
 This skipped-decision fixture shows the final action and reason fields that the frontend can render.
 
@@ -67,9 +57,14 @@ This skipped-decision fixture shows the final action and reason fields that the 
 }
 ```
 
-The strict walkthrough checks for an offers collection or the explicit 503 response. The live acceptance command takes two distinct decision IDs, checks both details and prints the public decision, primary source and HCS links. For the executed decision it also prints separate HashScan links for the research payment and swap. Publish that output and give Danya this handoff after both live examples pass.
+The strict walkthrough checks for an offers collection or the explicit 503 response. The live acceptance command takes two distinct decision IDs, checks both details and prints the public decision, primary source and HCS links. For the executed decision it also prints separate HashScan links for the research payment and swap.
 
-Release evidence is pending. The public manifest reported `accountsProvisioned: false`, and the tested staging deployment exposed a candidate. The fixture commands can be used to integrate the frontend while the live executed and skipped decision URLs are pending. [Public manifest](https://kantora.ikodo.dev/manifest) · [Issue #16](https://github.com/SWOFART/Kantora/issues/16) · [Issue #18](https://github.com/SWOFART/Kantora/issues/18)
+### Live acceptance evidence
+
+- [CONFIRMED decision](https://kantora.kapustazh.dev/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0) executed a bounded WHBAR purchase. The decision links the signed signal, both quotes, budget result and HCS attestation. [Research payment](https://hashscan.io/testnet/transaction/0.0.11754702-1796528598-509601888) · [SaucerSwap receipt](https://hashscan.io/testnet/transaction/0.0.11754702-1796528663-152710710)
+- [SKIPPED decision](https://kantora.kapustazh.dev/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796515989-317019090%3A0) recorded `EVENT_ASSET_MISMATCH` and an HCS attestation.
+
+The `kantora.trader.v1` handoff is for @kapustazh. The direct X purchase walkthrough is deferred to [#11](https://github.com/SWOFART/Kantora/issues/11).
 
 ## Deployment
 
