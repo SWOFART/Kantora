@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { URL } from 'node:url';
 import { parseTradingRuntimeConfig } from '../src/trader/runtime-config.mts';
 import { createTestnetBenefitEstimator } from '../src/trader/testnet-benefit.mts';
 
@@ -30,7 +31,7 @@ test('testnet reward applies only to its approved event and quote guard', async 
   let tickerRequests = 0;
   const fetchImpl = () => {
     tickerRequests += 1;
-    return Promise.resolve(Response.json({
+    return Promise.resolve(globalThis.Response.json({
       error: [], result: { HBARUSD: { b: ['0.05'] }, USDCUSD: { a: ['1'] } },
     }, { headers: { date: new Date(nowMs()).toUTCString() } }));
   };
