@@ -28,8 +28,8 @@ import {
   type X402PaymentReceipt,
 } from '../../../../packages/contracts/src/research-x402.mts';
 
-export const DEFAULT_BLOCKY402_TESTNET_URL = 'https://api.testnet.blocky402.com';
-export const DEFAULT_BLOCKY402_TESTNET_FEE_PAYER = '0.0.7162784';
+export const DEFAULT_X402_FACILITATOR_URL = 'https://x402.org/facilitator';
+export const DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER = '0.0.9185802';
 export const DEFAULT_X402_MAX_TIMEOUT_SECONDS = 120;
 export const DEFAULT_X402_SETTLEMENT_TIMEOUT_MS = 120_000;
 
@@ -45,7 +45,7 @@ interface SupportedResponse {
   signers?: Record<string, readonly string[]>;
 }
 
-export interface Blocky402FacilitatorOptions {
+export interface X402FacilitatorOptions {
   baseUrl?: string;
   apiKey?: string;
   defaultFeePayer?: string;
@@ -70,7 +70,7 @@ export interface FacilitatorSettlementOutcome {
   paymentResponseHeader: string;
 }
 
-export interface Blocky402Facilitator {
+export interface X402Facilitator {
   discoverFeePayer(caip2Network: Network): Promise<string>;
   buildPaymentRequirements(offer: ResearchSignalOffer): Promise<PaymentRequirements>;
   buildPaymentRequired(
@@ -123,11 +123,11 @@ function redactSecret(text: string, secret?: string): string {
   return text.split(secret).join('[REDACTED]');
 }
 
-export function createBlocky402Facilitator(
-  options: Blocky402FacilitatorOptions = {},
-): Blocky402Facilitator {
+export function createX402Facilitator(
+  options: X402FacilitatorOptions = {},
+): X402Facilitator {
   const baseUrl = readHttpUrl(
-    options.baseUrl ?? DEFAULT_BLOCKY402_TESTNET_URL,
+    options.baseUrl ?? DEFAULT_X402_FACILITATOR_URL,
     'options.baseUrl',
   ).replace(/\/+$/, '');
   const apiKey = options.apiKey;
@@ -162,7 +162,7 @@ export function createBlocky402Facilitator(
     if (response === undefined) {
       throw new FacilitatorSettlementError(
         'FACILITATOR_UNREACHABLE',
-        `Blocky402 facilitator request failed: ${failureDetail ?? 'network error'}`,
+        `x402 facilitator request failed: ${failureDetail ?? 'network error'}`,
       );
     }
 
@@ -170,7 +170,7 @@ export function createBlocky402Facilitator(
       const bodyText = redactSecret(await response.text(), apiKey).slice(0, 300);
       throw new FacilitatorSettlementError(
         'FACILITATOR_HTTP_ERROR',
-        `Blocky402 facilitator HTTP ${String(response.status)}: ${bodyText}`,
+        `x402 facilitator HTTP ${String(response.status)}: ${bodyText}`,
       );
     }
 
@@ -206,13 +206,13 @@ export function createBlocky402Facilitator(
       discovered ??
       options.defaultFeePayer ??
       (caip2Network === (HEDERA_TESTNET_CAIP2 as Network)
-        ? DEFAULT_BLOCKY402_TESTNET_FEE_PAYER
+        ? DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER
         : undefined);
 
     if (feePayer === undefined) {
       throw new FacilitatorSettlementError(
         'FEE_PAYER_UNAVAILABLE',
-        `Could not resolve Hedera feePayer for ${caip2Network} from Blocky402 /supported`,
+        `Could not resolve Hedera feePayer for ${caip2Network} from x402 facilitator /supported`,
       );
     }
 
@@ -330,7 +330,7 @@ export function createBlocky402Facilitator(
         settleResponse.errorReason ?? 'FACILITATOR_SETTLEMENT_FAILED',
         settleResponse.errorMessage ??
           settleResponse.errorReason ??
-          'Blocky402 settlement did not succeed',
+          'x402 facilitator settlement did not succeed',
       );
     }
 
@@ -338,12 +338,12 @@ export function createBlocky402Facilitator(
     if (payer === undefined || payer.trim().length === 0) {
       throw new FacilitatorSettlementError(
         'MISSING_SETTLED_PAYER',
-        'Blocky402 settlement response omitted payer account ID',
+        'x402 facilitator settlement response omitted payer account ID',
       );
     }
 
     const receipt = parseX402PaymentReceipt({
-      receiptId: `blocky402:${settleResponse.transaction}`,
+      receiptId: `x402:${settleResponse.transaction}`,
       idempotencyKey,
       buyer: payer,
       recipient: offer.recipient,

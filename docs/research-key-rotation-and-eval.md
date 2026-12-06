@@ -30,7 +30,7 @@ The labeled evaluation set lives in `apps/server/src/research/evaluation-dataset
 - Unsupported social claim (`INSUFFICIENT_EVIDENCE`)
 - Prompt-injection attempt (`INSUFFICIENT_EVIDENCE`)
 
-Run against the live Rhizo testnet endpoint (`https://api.rhizo.reza.dev/v1/chat/completions`, paid per request over Hedera Testnet x402 via Blocky402 — no API key required) without modifying any trading network or Treasury limit settings:
+Run against the live Rhizo testnet endpoint (`https://api.rhizo.reza.dev/v1/chat/completions`, paid per request over Hedera Testnet x402 via x402 facilitator — no API key required) without modifying any trading network or Treasury limit settings:
 
 ```sh
 RHIZO_HEDERA_ACCOUNT_ID=0.0.<testnet-account> \

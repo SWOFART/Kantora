@@ -231,7 +231,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
       readOptionalEnv('RESEARCH_RECIPIENT_ACCOUNT_ID') ??
       hederaManifest.accounts.research.accountId,
     x402FacilitatorUrl:
-      readOptionalEnv('X402_FACILITATOR_URL') ?? 'https://api.testnet.blocky402.com',
+      readOptionalEnv('X402_FACILITATOR_URL') ?? 'https://x402.org/facilitator',
     ...(readOptionalEnv('X402_FACILITATOR_API_KEY') === undefined
       ? {}
       : { x402FacilitatorApiKey: readOptionalEnv('X402_FACILITATOR_API_KEY') }),

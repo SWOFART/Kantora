@@ -20,7 +20,7 @@ import {
 import type { DurableIngestionStore } from '../ingestion/event-store.mts';
 import type { TrustedSourceStore } from '../ingestion/trusted-sources.mts';
 import type { SupportedPoolConfig } from '../ingestion/wallet-activity.mts';
-import { toHederaCaip2Network, toHederaX402Asset } from './blocky402-facilitator.mts';
+import { toHederaCaip2Network, toHederaX402Asset } from './x402-facilitator.mts';
 import {
   buildTwoSourceSignalEvidence,
   correlateEventsWithAttribution,

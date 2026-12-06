@@ -318,7 +318,7 @@ export function buildLlmsTxt(options: Pick<HttpServerOptions, 'manifest' | 'stag
     '',
     '## Paid Signal Purchase Flow (x402 v2 over Hedera)',
     `- Endpoint: POST ${baseUrl}/research/signals`,
-    '- Protocol: x402 v2 (`@x402/hedera` `exact` scheme settled via Blocky402 facilitator)',
+    '- Protocol: x402 v2 (`@x402/hedera` `exact` scheme settled via `https://x402.org/facilitator`)',
     '- Step 1: Call `GET /research/offers` to inspect available offers, price, asset, network, recipient, and expiry before paying.',
     '- Step 2: Send `POST /research/signals` with `Content-Type: application/json`, an `Idempotency-Key` header, and JSON body `{"offerId":"<offerId>","buyer":"0.0.<account>","publicationPermission":true}`.',
     '- Step 3: Receive HTTP `402` with a base64 `PAYMENT-REQUIRED` header advertising `scheme: "exact"`, `network`, `asset`, `amount`, `payTo`, and `extra.feePayer`.',

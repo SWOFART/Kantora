@@ -39,7 +39,7 @@ import {
 } from './persistence/postgres-stores.mts';
 import { PostgresTraderDecisionStore } from './persistence/postgres-trader-store.mts';
 import { PostgresTreasuryStore } from './persistence/postgres-treasury-store.mts';
-import { createBlocky402Facilitator } from './research/blocky402-facilitator.mts';
+import { createX402Facilitator } from './research/x402-facilitator.mts';
 import { createHederaMirrorX402Verifier } from './research/hedera-x402-verifier.mts';
 import { createRhizoHttpProvider } from './research/rhizo-inference.mts';
 import {
@@ -175,7 +175,7 @@ async function start(): Promise<void> {
         })
       : undefined;
 
-  const facilitator = createBlocky402Facilitator({
+  const facilitator = createX402Facilitator({
     baseUrl: config.research.x402FacilitatorUrl,
     requestTimeoutMs: config.research.x402SettlementTimeoutMs,
     ...(config.research.x402FacilitatorApiKey === undefined
