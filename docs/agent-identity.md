@@ -1,55 +1,57 @@
-# ENSv2 (Sepolia) and HCS-14 Agent Identity (#13)
+# Kantora agent identity on Sepolia and Hedera (#13)
 
-Kantora publishes discoverable agent identities across **ENSv2 / ENS on Ethereum Sepolia** (`chainId: 11155111`) and **Hedera HCS-14** (`hedera-testnet`, `chainId: 296`), exposed over public read-only HTTPS:
+Kantora registers its ENS names on Ethereum Sepolia (chain ID 11155111). The owners, account bindings and deployment names are in [agent-identities.json](../deployments/agent-identities.json) and the [Hedera testnet manifest](../deployments/hedera-testnet.manifest.json).
 
-- `GET https://kantora.ikodo.dev/agents` — active agent directory
-- `GET https://kantora.ikodo.dev/agents/{ensName}` — single-agent resolution with explicit outcomes:
-  - `200 OK` (`status: "resolved"`) — active agent metadata, HTTPS endpoints, x402 payment preferences, verified Hedera account bindings, and HCS-14 UAID
-  - `404 Not Found` (`status: "missing"`, `reason: "ENS_NAME_NOT_FOUND"`) — unknown ENS name
-  - `410 Gone` (`status: "expired"`, `reason: "ENS_NAME_EXPIRED"`) — expired ENS name (verifiable via `expired.kantora.eth`)
-  - `400 Bad Request` (`status: "invalid_name"`, `reason: "INVALID_ENS_NAME"`) — malformed name
-  - `503 Service Unavailable` (`status: "unavailable"`, `reason: "ENS_RPC_UNAVAILABLE"`) — upstream Sepolia RPC unreachable for an unconfigured name
-
-## Published agent subnames
-
-Configured in `deployments/agent-identities.json` (remappable via `ENS_ROOT_DOMAIN`):
-
-| ENS Name | Role | HCS-14 UAID prefix |
+| ENS name | Role | Hedera testnet account |
 | --- | --- | --- |
-| `kantora.eth` | `orchestrator` | `uaid:aid:kantora-orchestrator;uid=kantora.eth;...` |
-| `research.kantora.eth` | `research` | `uaid:aid:kantora-research;uid=research.kantora.eth;...` |
-| `trader.kantora.eth` | `trader` | `uaid:aid:kantora-trader;uid=trader.kantora.eth;...` |
-| `treasury.kantora.eth` | `treasury` | `uaid:aid:kantora-treasury;uid=treasury.kantora.eth;...` |
+| `kantora.eth` | Orchestrator | Treasury account for project metadata |
+| `research.kantora.eth` | Research | `0.0.11750813` |
+| `trader.kantora.eth` | Trader | `0.0.11750812` |
+| `treasury.kantora.eth` | Treasury | `0.0.11750811` |
 
-## Scoped record-update permissions
+The parent keeps its own ETH address. The agent subnames publish the EVM counterparts of their Hedera accounts as coin type 60 records in the Sepolia resolvers. The DeFi payment network remains Hedera testnet and is identified by the `kantora.payment` text record.
 
-Each subname's `updatePermissions` enforces `scoped_record_updater_v1` via `checkScopedRecordUpdate()` in `packages/contracts/src/agent-identity.mts`:
-
-- A delegated updater address can modify **only** its assigned subname and **only** keys inside its explicit whitelist (`url`, `description`, `kantora.role`, `kantora.capabilities`, `kantora.endpoints`, `kantora.payment`, `kantora.hedera.account`, `kantora.hedera.network`, `kantora.hcs14`, `kantora.expires_at`).
-- Cross-subname edits, unauthorized actors, and non-delegated keys (such as ownership/controller changes) are rejected deterministically.
-
-## Reproducible resolution & publishing commands
+## Verify the ENSv2 launch
 
 ```sh
-# 1. Resolve live from the public HTTPS staging endpoint (no credentials required)
-curl -fsS https://kantora.ikodo.dev/agents
-curl -fsS https://kantora.ikodo.dev/agents/research.kantora.eth
-curl -i -sS https://kantora.ikodo.dev/agents/missing.kantora.eth
-curl -i -sS https://kantora.ikodo.dev/agents/expired.kantora.eth
-
-# 2. Resolve via CLI (HTTPS or live Sepolia RPC)
-pnpm identity:resolve research.kantora.eth --url https://kantora.ikodo.dev
-pnpm identity:resolve research.kantora.eth
-
-# 3. Preview ENSv2 Sepolia subname + text-record publish plan (no key required)
-pnpm ens:publish --dry-run
-
-# 4. Publish ENSv2 Sepolia subnames on-chain (requires funded Sepolia owner/updater key)
-ENS_ROOT_DOMAIN="<your-sepolia-domain.eth>" \
-ENS_SEPOLIA_PRIVATE_KEY="<sepolia-private-key>" \
-pnpm ens:publish
-
-# 5. Preview or create Hedera Testnet HCS Decision Audit (#12) + HCS-14 Identity (#13) topics
-pnpm hedera:create-topics --dry-run
-HEDERA_OPERATOR_ID="0.0.<id>" HEDERA_OPERATOR_KEY="<key>" pnpm hedera:create-topics
+pnpm identity:resolve research.kantora.eth --onchain-only
+pnpm identity:resolve trader.kantora.eth --onchain-only
+pnpm identity:resolve treasury.kantora.eth --onchain-only
+pnpm identity:resolve missing.kantora.eth --onchain-only
 ```
+
+A missing on-chain name returns `found: false` and exits with status 1. The API also recognizes the configured `expired.kantora.eth` fixture and returns HTTP 410. After deploying the server, check the following URLs:
+
+- [Research](https://kantora.ikodo.dev/agents/research.kantora.eth), [Trader](https://kantora.ikodo.dev/agents/trader.kantora.eth) and [Treasury](https://kantora.ikodo.dev/agents/treasury.kantora.eth) should return HTTP 200 with `resolutionSource: "sepolia_ens_onchain"`.
+- [Missing](https://kantora.ikodo.dev/agents/missing.kantora.eth) should return HTTP 404 with `ENS_NAME_NOT_FOUND`.
+- [Expired](https://kantora.ikodo.dev/agents/expired.kantora.eth) should return HTTP 410 with `ENS_NAME_EXPIRED`.
+
+## Verify the scoped updater
+
+`research.kantora.eth` uses its own [Permissioned Resolver](https://sepolia.etherscan.io/address/0x1f5c749F284E18b1c5460f607E3FE328eA883183). Updater `0x292d3FCA76142E0C6136B934563f3A0750b633eb` holds the User role for the text key `url` on that resolver. The [confirmed Updater transaction](https://sepolia.etherscan.io/tx/0x8f4e3e06bf85a84958e4e266f58727c5aace3907ef70771886d6c27b93f974ec) writes `https://kantora.ikodo.dev` to that key.
+
+Run `pnpm ens:publish --verify` to compare raw on-chain values with the deployment plan and simulate writes from the public Updater address, without broadcasting. The Research URL write should succeed. Changing its description or any other agent's URL should revert with `EACUnauthorizedAccountRoles`.
+
+## Publish outstanding ENS records
+
+Set the project's local `DATABASE_URL` first. The publishing CLI reads the shared server configuration and makes no database connection.
+
+```sh
+pnpm ens:publish --dry-run
+pnpm ens:publish --prepare
+```
+
+`--dry-run` prints the expected values. `--prepare` reads each existing name's ENSv2 resolver, compares its records, simulates any updates from the owner address and prints the unsigned Sepolia transactions. A null transaction means the name already matches. Create missing names and assign their resolvers in [Sepolia ENS Explorer](https://sepolia.explorer.ens.domains/) before preparing updates.
+
+Apply the reported changes in ENS Explorer with the owner wallet, or paste each prepared `calls` array into `multicall` on the reported resolver in Sepolia Blockscout. Alternatively, the owner can set `ENS_SEPOLIA_PRIVATE_KEY` in a local shell and run `pnpm ens:publish`. The CLI preflights updates before broadcasting and skips records that already match. Run `pnpm ens:publish --verify` again after confirmation.
+
+## Publish and verify the Research identifier on Hedera Testnet
+
+The UAID is derived from the [HCS-14 AID hashing rules](https://hol.org/docs/standards/hcs-14/#hash-generation), using the agent's REST profile URI as the native identifier. The Kantora registration message is a project-specific HCS payload carrying that UAID and the verified Hedera account binding. The initial ENS rollout used descriptive placeholder IDs. The new `kantora.hcs14` values from the publication plan replace those placeholders.
+
+```sh
+pnpm hedera:create-topics --identity-only --dry-run
+pnpm hedera:create-topics --identity-only
+```
+
+The live command requires `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` for a funded Hedera Testnet operator. It publishes only the Research identity and updates its topic and sequence in the deployment config. If the topic was created but the submit step failed, set `KANTORA_HCS14_TOPIC_ID` to the printed topic ID to reuse it. Check the returned mirror-node URL before retrying an ambiguous submission. Decode its Base64 `message` field and compare the UAID and Hedera account with the ENS records before citing the URL in Issue #13. Deploy the updated manifest with the ENSv2 server.

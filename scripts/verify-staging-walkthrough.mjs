@@ -85,7 +85,7 @@ await runCheck(`GET /agents/research.${rootDomain} (valid)`, async () => {
   assert.equal(res.status, 200);
   assert.equal(res.json?.status, 'resolved');
   assert.equal(res.json?.role, 'research');
-  assert.match(res.json?.hcs14?.uaid ?? '', /^uaid:aid:kantora-research/);
+  assert.match(res.json?.hcs14?.uaid ?? '', /^uaid:aid:[1-9A-HJ-NP-Za-km-z]+;/);
   return { resolutionSource: res.json.resolutionSource, uaid: res.json.hcs14.uaid };
 });
 

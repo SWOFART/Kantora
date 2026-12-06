@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { Contract, JsonRpcProvider, ZeroAddress, namehash } from 'ethers';
+import { Contract, FetchRequest, Interface, JsonRpcProvider, ZeroAddress, dnsEncode, isError, namehash } from 'ethers';
 import {
   AGENT_IDENTITY_SCHEMA_VERSION,
   SEPOLIA_CHAIN_ID,
@@ -17,15 +17,13 @@ import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-man
 
 export const DEFAULT_SEPOLIA_ENS_RPC_URL = 'https://ethereum-sepolia-rpc.publicnode.com';
 
-const ENS_REGISTRY_ABI = [
-  'function resolver(bytes32 node) view returns (address)',
-  'function owner(bytes32 node) view returns (address)',
-];
+export const SEPOLIA_UNIVERSAL_RESOLVER = '0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe';
+const SEPOLIA_UNIVERSAL_HELPER = '0xd453e5bdb62cc3bea84341b1e306319c8ffd7dfe';
 
-const ENS_RESOLVER_ABI = [
+const RECORDS = new Interface([
   'function addr(bytes32 node) view returns (address)',
   'function text(bytes32 node, string key) view returns (string)',
-];
+]);
 
 export interface OnchainEnsLookupResult {
   found: boolean;
@@ -73,92 +71,66 @@ const ONCHAIN_TEXT_KEYS = [
   'kantora.expires_at',
 ] as const;
 
+export function createSepoliaEnsProvider(rpcUrl: string, timeoutMs = 4_000): JsonRpcProvider {
+  const request = new FetchRequest(rpcUrl);
+  request.timeout = timeoutMs;
+  request.setThrottleParams({ maxAttempts: 1 });
+  return new JsonRpcProvider(request, SEPOLIA_CHAIN_ID);
+}
+
 export function createSepoliaEnsReader(options: {
   rpcUrl: string;
-  registryAddress: string;
   timeoutMs?: number;
 }): EnsOnchainReader {
-  const timeoutMs = options.timeoutMs ?? 4_000;
-  const provider = new JsonRpcProvider(options.rpcUrl, SEPOLIA_CHAIN_ID, {
-    staticNetwork: true,
-  });
-  const registry = new Contract(options.registryAddress, ENS_REGISTRY_ABI, provider);
-
-  const withTimeout = async <T,>(promise: Promise<T>): Promise<T> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        promise,
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => {
-            reject(new Error(`Sepolia ENS RPC timeout after ${String(timeoutMs)}ms`));
-          }, timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-      }
-    }
-  };
+  const provider = createSepoliaEnsProvider(options.rpcUrl, options.timeoutMs);
+  const resolve = new Contract(SEPOLIA_UNIVERSAL_RESOLVER, [
+    'function resolve(bytes name, bytes data) view returns (bytes result, address resolver)',
+    'error ResolverNotFound(bytes name)',
+    'error UnsupportedResolverProfile(bytes4 selector)',
+  ], provider).getFunction('resolve');
+  const owner = new Contract(SEPOLIA_UNIVERSAL_HELPER, [
+    'function findExactOwner(bytes name) view returns (address)',
+  ], provider).getFunction('findExactOwner');
 
   return {
     async lookup(ensName: string): Promise<OnchainEnsLookupResult> {
       const node = namehash(ensName);
-      const resolverFn = registry.getFunction('resolver');
-      const ownerFn = registry.getFunction('owner');
-      const [resolverRaw, ownerRaw] = await withTimeout(
-        Promise.all([resolverFn(node) as Promise<unknown>, ownerFn(node) as Promise<unknown>]),
-      );
-
-      const resolverAddress =
-        typeof resolverRaw === 'string' && resolverRaw !== ZeroAddress
-          ? resolverRaw.toLowerCase()
-          : null;
-      const ownerAddress =
-        typeof ownerRaw === 'string' && ownerRaw !== ZeroAddress ? ownerRaw.toLowerCase() : null;
-
-      if (resolverAddress === null) {
-        return {
-          found: false,
-          resolverAddress: null,
-          ownerAddress,
-          resolvedEvmAddress: null,
-          texts: {},
-        };
-      }
-
-      const resolver = new Contract(resolverAddress, ENS_RESOLVER_ABI, provider);
-      const addrFn = resolver.getFunction('addr');
-      const textFn = resolver.getFunction('text');
-
-      const addrRaw = await withTimeout(addrFn(node) as Promise<unknown>).catch(() => null);
-      const resolvedEvmAddress =
-        typeof addrRaw === 'string' && addrRaw !== ZeroAddress ? addrRaw.toLowerCase() : null;
-
-      const textEntries = await Promise.all(
-        ONCHAIN_TEXT_KEYS.map(async (key) => {
-          try {
-            const value = await withTimeout<unknown>(textFn(node, key));
-            return [key, typeof value === 'string' ? value.trim() : ''] as const;
-          } catch {
-            return [key, ''] as const;
+      const name = dnsEncode(ensName);
+      const read = async (method: 'text' | 'addr', args: string[]): Promise<[string, string] | null> => {
+        try {
+          const result = await resolve(name, RECORDS.encodeFunctionData(method, args)) as [string, string];
+          const [data, resolver] = result;
+          return [String(RECORDS.decodeFunctionResult(method, data)[0]), resolver];
+        } catch (error) {
+          if (isError(error, 'CALL_EXCEPTION') && (
+            error.revert?.name === 'ResolverNotFound' ||
+            error.revert?.name === 'UnsupportedResolverProfile'
+          )) {
+            return null;
           }
-        }),
-      );
-
-      const texts: Record<string, string> = {};
-      for (const [key, value] of textEntries) {
-        if (value.length > 0) {
+          throw error;
+        }
+      };
+      const [ownerAddress, address, ...textRecords] = await Promise.all([
+        owner(name) as Promise<string>,
+        read('addr', [node]),
+        ...ONCHAIN_TEXT_KEYS.map((key) => read('text', [node, key])),
+      ]);
+      const texts: OnchainEnsLookupResult['texts'] = {};
+      for (const [index, key] of ONCHAIN_TEXT_KEYS.entries()) {
+        const value = textRecords[index]?.[0];
+        if (value !== undefined && value.trim().length > 0) {
           texts[key] = value;
         }
       }
-
-      const hasAnySignal = resolvedEvmAddress !== null || Object.keys(texts).length > 0;
+      const resolvedEvmAddress = address !== null && address[0] !== ZeroAddress
+        ? address[0].toLowerCase()
+        : null;
+      const resolverAddress = address?.[1] ?? textRecords.find((value) => value !== null)?.[1];
       return {
-        found: hasAnySignal,
-        resolverAddress,
-        ownerAddress,
+        found: resolvedEvmAddress !== null || Object.keys(texts).length > 0,
+        resolverAddress: resolverAddress?.toLowerCase() ?? null,
+        ownerAddress: ownerAddress === ZeroAddress ? null : ownerAddress.toLowerCase(),
         resolvedEvmAddress,
         texts,
       };
@@ -235,6 +207,24 @@ function parseRoleOverride(raw: string | undefined, fallback: AgentRole): AgentR
   return fallback;
 }
 
+function parseOnchainPayment(raw: string | undefined, network: string): {
+  asset: string;
+  priceBaseUnits: string;
+} | undefined {
+  if (raw === undefined) return undefined;
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown> | null;
+    if (value?.protocol === 'x402' && value.network === network &&
+        typeof value.asset === 'string' && value.asset.trim().length > 0 &&
+        typeof value.priceBaseUnits === 'string' && /^[1-9]\d*$/.test(value.priceBaseUnits)) {
+      return { asset: value.asset, priceBaseUnits: value.priceBaseUnits };
+    }
+  } catch {
+    // Invalid payment metadata falls back to the configured offer.
+  }
+  return undefined;
+}
+
 export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirectory {
   const now = options.now ?? (() => new Date());
   const rootDomain =
@@ -254,10 +244,14 @@ export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirec
     onchain?: OnchainEnsLookupResult,
   ): AgentIdentityRecord => {
     const role = parseRoleOverride(onchain?.texts['kantora.role'], entry.role);
-    const baseUrl = onchain?.texts.url ?? options.stagingUrl;
+    const baseUrl = onchain?.texts.url?.trim() ?? options.stagingUrl;
     const roleAccount = resolveRoleAccount(options.manifest, role);
     const boundAccountId = onchain?.texts['kantora.hedera.account'] ?? roleAccount.accountId;
-    const boundEvmAddress = onchain?.resolvedEvmAddress ?? roleAccount.evmAddress;
+    const boundEvmAddress = role === 'orchestrator'
+      ? roleAccount.evmAddress
+      : onchain?.resolvedEvmAddress ?? roleAccount.evmAddress;
+    const paymentNetwork = `hedera:${options.manifest.network}`;
+    const payment = parseOnchainPayment(onchain?.texts['kantora.payment'], paymentNetwork);
     const hcs14TopicId = options.hcs14TopicIdOverride ?? entry.hcs14TopicId;
     const hcs14Sequence = options.hcs14SequenceOverride ?? entry.hcs14SequenceNumber;
     const uaid =
@@ -265,8 +259,7 @@ export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirec
       formatHcs14Uaid({
         role,
         rootDomain,
-        hederaNetwork: options.manifest.network,
-        accountId: boundAccountId,
+        profileBaseUrl: options.stagingUrl,
       });
 
     return {
@@ -289,10 +282,10 @@ export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirec
       endpoints: buildEndpoints(baseUrl, role),
       paymentPreferences: {
         protocol: 'x402',
-        network: `hedera:${options.manifest.network}`,
+        network: paymentNetwork,
         facilitatorUrl: options.x402FacilitatorUrl ?? 'https://api.testnet.blocky402.com',
-        asset: options.x402OfferAsset ?? options.manifest.tokens.usdc.tokenId,
-        priceBaseUnits: options.x402OfferPriceBaseUnits ?? '50000',
+        asset: payment?.asset ?? options.x402OfferAsset ?? options.manifest.tokens.usdc.tokenId,
+        priceBaseUnits: payment?.priceBaseUnits ?? options.x402OfferPriceBaseUnits ?? '50000',
         recipientAccountId:
           options.x402RecipientAccountId ?? options.manifest.accounts.research.accountId,
       },
@@ -305,7 +298,9 @@ export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirec
         saucerSwapRouterId: options.manifest.saucerSwap.routerId,
         hcsTopicId: options.hcsTopicId ?? null,
         accountsProvisioned: options.manifest.accountsProvisioned,
-        verified: options.manifest.accountsProvisioned && boundAccountId !== null,
+        verified: options.manifest.accountsProvisioned && boundAccountId !== null &&
+          boundAccountId === roleAccount.accountId &&
+          boundEvmAddress?.toLowerCase() === roleAccount.evmAddress?.toLowerCase(),
       },
       hcs14: {
         uaid,
@@ -315,7 +310,9 @@ export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirec
         topicId: hcs14TopicId,
         sequenceNumber: hcs14Sequence,
         profileUri: `${baseUrl.replace(/\/+$/, '')}/agents/${encodeURIComponent(ensName)}`,
-        resolutionStatus: hcs14TopicId !== null ? 'published_onchain' : 'ready_pending_topic',
+        resolutionStatus: hcs14TopicId !== null && hcs14Sequence !== null
+          ? 'published_onchain'
+          : 'ready_pending_topic',
       },
       updatePermissions: {
         owner: onchain?.ownerAddress ?? options.directory.ownerAddress,

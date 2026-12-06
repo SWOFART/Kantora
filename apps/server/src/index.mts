@@ -280,7 +280,6 @@ async function start(): Promise<void> {
     x402RecipientAccountId: config.research.recipientAccountId,
     onchainReader: createSepoliaEnsReader({
       rpcUrl: config.ensSepoliaRpcUrl,
-      registryAddress: agentDirectoryConfig.registryAddress,
     }),
   });
 
