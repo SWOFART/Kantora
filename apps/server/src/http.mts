@@ -85,12 +85,12 @@ const maxSourceBodyBytes = 65_536;
 function isDelegatedResearchPath(pathname: string): boolean {
   return (
     sourcePaths.has(pathname) ||
+    (pathname.startsWith('/sources/') && pathname !== '/sources/health') ||
     pathname === '/research/offers' ||
     pathname.startsWith('/research/offers/') ||
     pathname === '/research/keys' ||
     pathname.startsWith('/research/keys/') ||
     pathname === '/research/signals' ||
-    /^\/sources\/x\/[^/]+\/purchase-policy$/.test(pathname) ||
     pathname === '/treasury/top-ups'
   );
 }
@@ -114,8 +114,8 @@ async function sourceRequest(
   } catch {
     target = new URL(url, 'http://localhost');
   }
-  if (method !== 'POST') {
-    return new Request(target, { headers });
+  if (method !== 'POST' && method !== 'PATCH') {
+    return new Request(target, { method: method === 'HEAD' ? 'GET' : method, headers });
   }
 
   const chunks: Buffer[] = [];
@@ -263,7 +263,7 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
     }
 
     if (options.sourceRoutes !== undefined && isDelegatedResearchPath(pathname)
-      && (method === 'GET' || method === 'HEAD' || method === 'POST')) {
+      && (method === 'GET' || method === 'HEAD' || method === 'POST' || method === 'PATCH' || method === 'DELETE')) {
       const request = await sourceRequest(req, rawUrl, method, options.stagingUrl);
       if (request === undefined) {
         writeJson(res, 413, { error: 'request_too_large' });

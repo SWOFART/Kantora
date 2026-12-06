@@ -51,6 +51,51 @@ function createFakePostgresDb() {
         const found = sources.get(`id:${String(params[0])}`);
         return Promise.resolve({ rows: found ? [{ payload: found }] : [] });
       }
+      if (normalized.startsWith('UPDATE trusted_sources SET payload =')) {
+        const [id, enabled, updatedAt] = params;
+        const found = sources.get(`id:${String(id)}`);
+        if (!found) {
+          return Promise.resolve({ rows: [] });
+        }
+        const updated = { ...found, enabled: Boolean(enabled), updatedAt: String(updatedAt) };
+        const uniqueKey = `${String(updated.dataSource)}:${String(updated.kind)}:${
+          updated.kind === 'x_profile'
+            ? String(updated.xUserId)
+            : updated.kind === 'wallet'
+              ? `${String(updated.network)}:${String(updated.address)}`
+              : `${String(updated.provider)}:${String(updated.feedUrl)}`
+        }`;
+        sources.set(`id:${String(id)}`, updated);
+        sources.set(uniqueKey, updated);
+        return Promise.resolve({ rows: [{ payload: updated }] });
+      }
+      if (normalized.startsWith('DELETE FROM source_attribution_links')) {
+        const target = String(params[0]);
+        for (const [k, row] of links.entries()) {
+          if (row.x_source_id === target || row.wallet_source_id === target) {
+            links.delete(k);
+          }
+        }
+        return Promise.resolve({ rows: [] });
+      }
+      if (normalized.startsWith('DELETE FROM source_cursors')) {
+        cursors.delete(String(params[0]));
+        return Promise.resolve({ rows: [] });
+      }
+      if (normalized.startsWith('DELETE FROM trusted_sources WHERE id = $1')) {
+        const id = String(params[0]);
+        const found = sources.get(`id:${id}`);
+        if (!found) {
+          return Promise.resolve({ rows: [] });
+        }
+        sources.delete(`id:${id}`);
+        for (const [k, v] of sources.entries()) {
+          if (!k.startsWith('id:') && v.id === id) {
+            sources.delete(k);
+          }
+        }
+        return Promise.resolve({ rows: [{ id }] });
+      }
       if (normalized.startsWith('INSERT INTO source_attribution_links')) {
         const [id, dataSource, xId, wId, provJson, status] = params;
         links.set(`${String(dataSource)}:${String(xId)}:${String(wId)}`, {
@@ -80,6 +125,10 @@ function createFakePostgresDb() {
         eventsByDedup.set(key, parsed);
         eventsById.set(String(id), parsed);
         return Promise.resolve({ rows: [{ payload: parsed }] });
+      }
+      if (normalized.startsWith('SELECT payload FROM ingested_events WHERE id = $1')) {
+        const found = eventsById.get(String(params[0]));
+        return Promise.resolve({ rows: found ? [{ payload: found }] : [] });
       }
       if (normalized.startsWith('SELECT payload FROM ingested_events WHERE data_source = $1 AND deduplication_key = $2')) {
         const found = eventsByDedup.get(`${String(params[0])}:${String(params[1])}`);
@@ -366,4 +415,133 @@ test('HTTP routes enforce owner auth on source mutations, serve x402 challenges/
     now: '2026-12-01T10:05:00Z',
   });
   assert.equal(verified.valid, true);
+});
+
+test('PostgresTrustedSourceStore and research-routes support source pause/resume, deletion without losing events, handle auto-resolution, and policy reads', async () => {
+  const db = createFakePostgresDb();
+  const sources = new PostgresTrustedSourceStore(db);
+  const ingestion = new PostgresDurableIngestionStore(db);
+  const owner = { role: 'owner', actorId: 'owner-1' };
+
+  const xSource = await sources.addXProfileSource(
+    { dataSource: 'live', xUserId: '756157043724185600', handle: 'kapustazh', now: '2026-12-05T10:00:00Z' },
+    owner,
+  );
+  const wallet = await sources.addWalletSource(
+    { dataSource: 'live', network: 'hedera-testnet', address: '0.0.11748017', now: '2026-12-05T10:00:00Z' },
+    owner,
+  );
+  await sources.linkWalletToXProfile(
+    {
+      dataSource: 'live',
+      xSourceId: xSource.id,
+      walletSourceId: wallet.id,
+      provenance: {
+        kind: 'third_party_attribution',
+        source: 'manual',
+        recordedAt: '2026-12-05T10:00:00Z',
+      },
+      verificationStatus: 'attested_third_party',
+    },
+    owner,
+  );
+  await ingestion.persistEventsWithCursor({
+    sourceId: xSource.id,
+    cursor: 'evt-1',
+    events: [{ ...fixtureVerifiedAnnouncement, id: 'evt:live:keep-1', dataSource: 'live', sourceId: xSource.id }],
+    completedAt: '2026-12-05T10:01:00Z',
+  });
+
+  const paused = await sources.setSourceEnabled(xSource.id, false, owner, '2026-12-05T10:02:00Z');
+  assert.equal(paused?.enabled, false);
+  const resumed = await sources.setSourceEnabled(xSource.id, true, owner, '2026-12-05T10:03:00Z');
+  assert.equal(resumed?.enabled, true);
+
+  assert.equal(await sources.deleteSource(xSource.id, owner), true);
+  assert.equal(await sources.getSource(xSource.id), undefined);
+  assert.equal((await sources.listAttributionLinks('live')).length, 0);
+  // Deleting a source preserves historical ingested events.
+  assert.equal((await ingestion.getEventById('evt:live:keep-1'))?.id, 'evt:live:keep-1');
+
+  const unconfiguredHandler = createResearchHttpHandler({
+    trustedSources: new InMemoryTrustedSourceStore(),
+    ingestionStore: new InMemoryDurableIngestionStore(),
+    resolveAuthContext: (req) =>
+      req.headers.get('x-owner-token') === 'owner-secret'
+        ? { role: 'owner', actorId: 'owner-1' }
+        : { role: 'public' },
+  });
+  assert.equal(
+    (
+      await unconfiguredHandler(
+        new globalThis.Request('https://api.kantora.test/sources/x', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-owner-token': 'owner-secret' },
+          body: JSON.stringify({ handle: '@kapustazh' }),
+        }),
+      )
+    ).status,
+    400,
+  );
+
+  const handlerWithResolver = createResearchHttpHandler({
+    trustedSources: new InMemoryTrustedSourceStore(),
+    ingestionStore: new InMemoryDurableIngestionStore(),
+    resolveXHandle: (handle) => {
+      if (handle === 'missing') {
+        return Promise.reject(new Error('X handle "@missing" could not be resolved'));
+      }
+      if (handle === 'upstream_err') {
+        return Promise.reject(new Error('X API HTTP 503: upstream error'));
+      }
+      return Promise.resolve({ id: '44196397', username: 'elonmusk', name: 'Elon Musk' });
+    },
+    resolveAuthContext: (req) =>
+      req.headers.get('x-owner-token') === 'owner-secret'
+        ? { role: 'owner', actorId: 'owner-1' }
+        : { role: 'public' },
+  });
+  const missingHandleRes = await handlerWithResolver(
+    new globalThis.Request('https://api.kantora.test/sources/x', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-owner-token': 'owner-secret' },
+      body: JSON.stringify({ handle: '@missing' }),
+    }),
+  );
+  assert.equal(missingHandleRes.status, 404);
+  assert.equal((await missingHandleRes.json()).code, 'X_HANDLE_NOT_FOUND');
+
+  const upstreamErrRes = await handlerWithResolver(
+    new globalThis.Request('https://api.kantora.test/sources/x', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-owner-token': 'owner-secret' },
+      body: JSON.stringify({ handle: '@upstream_err' }),
+    }),
+  );
+  assert.equal(upstreamErrRes.status, 502);
+  assert.equal((await upstreamErrRes.json()).code, 'X_HANDLE_RESOLUTION_FAILED');
+
+  assert.equal(
+    (
+      await handlerWithResolver(
+        new globalThis.Request('https://api.kantora.test/sources/src%3Ax%3Alive%3A999', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json', 'x-owner-token': 'owner-secret' },
+          body: JSON.stringify({ enabled: false }),
+        }),
+      )
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await handlerWithResolver(
+        new globalThis.Request('https://api.kantora.test/sources/src%3Ax%3Alive%3A999', {
+          method: 'DELETE',
+          headers: { 'x-owner-token': 'owner-secret' },
+        }),
+      )
+    ).status,
+    404,
+  );
 });

@@ -184,6 +184,17 @@ test('a live X post can enter only one purchase lane', { skip: !connectionString
     assert.equal(await direct.claim(await readDirect(earlierResearch), intent, {}, inputTokenId, now), undefined);
     const [replay] = await direct.published(earlierResearch.post.deduplicationKey);
     assert.deepEqual(replay.reason, { code: 'X_RESEARCH_ALREADY_STARTED' });
+
+    const fetchedPolicy = await direct.getPolicy(authorId);
+    assert.equal(fetchedPolicy?.enabled, true);
+    assert.equal(await direct.getPolicy('999999999'), undefined);
+
+    const sourcesStore = new PostgresTrustedSourceStore(db);
+    const pausedSource = await sourcesStore.setSourceEnabled(source.id, false, { role: 'owner' }, now.toISOString());
+    assert.equal(pausedSource?.enabled, false);
+    assert.equal(await sourcesStore.deleteSource(source.id, { role: 'owner' }), true);
+    assert.equal(await sourcesStore.getSource(source.id), undefined);
+    assert.equal(await sourcesStore.deleteSource(source.id, { role: 'owner' }), false);
   } finally {
     await pool.end();
     try {

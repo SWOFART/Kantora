@@ -121,6 +121,15 @@ export class DirectXStore {
     return rows.at(0);
   }
 
+  async getPolicy(authorInput: string): Promise<PolicyRow | undefined> {
+    const author = readStableXUserId(authorInput, 'author ID');
+    const { rows } = await this.#db.query<PolicyRow>(
+      'SELECT * FROM direct_x_policies WHERE author_id = $1',
+      [author],
+    );
+    return rows.at(0);
+  }
+
   async list(allowNew: boolean): Promise<readonly DecisionRow[]> {
     const { rows } = await this.#db.query<DecisionRow>(
       `SELECT * FROM direct_x_decisions

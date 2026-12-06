@@ -167,6 +167,9 @@ export function createDurableIngestionRunner(options: DurableIngestionRunnerOpti
       const pollers: Array<() => Promise<SourcePollOutcome>> = [];
 
       for (const source of sources) {
+        if (source.enabled === false) {
+          continue;
+        }
         if (source.kind === 'official_feed' && source.provider === 'coindesk_rss') {
           pollers.push(async () => {
             const sourceStart = Date.now();
@@ -317,6 +320,9 @@ export function evaluateSourceFreshness(options: {
 
   for (const sourceId of Array.from(allSourceIds).sort()) {
     const reg = registeredById.get(sourceId);
+    if (reg?.enabled === false) {
+      continue;
+    }
     const cur = cursorById.get(sourceId);
     const lastSuccessAt = cur?.lastSuccessAt ?? null;
     const ageMs =

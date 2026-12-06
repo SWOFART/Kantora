@@ -306,6 +306,45 @@ export class PostgresTrustedSourceStore implements TrustedSourceStore {
     return row === undefined ? undefined : parseTrustedSource(parseJsonColumn(row.payload));
   }
 
+  async setSourceEnabled(
+    sourceId: string,
+    enabled: boolean,
+    auth: SourceAuthContext,
+    now?: string,
+  ): Promise<TrustedSource | undefined> {
+    assertOwner(auth);
+    if (typeof enabled !== 'boolean') {
+      throw new TypeError('enabled must be a boolean');
+    }
+    const id = readNonEmptyString(sourceId, 'sourceId');
+    const updatedAt = resolveIsoNow(now);
+    const result = await this.#db.query<PayloadRow>(
+      `UPDATE trusted_sources
+       SET payload = trusted_sources.payload || jsonb_build_object('enabled', $2::boolean, 'updatedAt', $3::text),
+           updated_at = $4::timestamptz
+       WHERE id = $1
+       RETURNING payload`,
+      [id, enabled, updatedAt, updatedAt],
+    );
+    const row = result.rows.at(0);
+    return row === undefined ? undefined : parseTrustedSource(parseJsonColumn(row.payload));
+  }
+
+  async deleteSource(sourceId: string, auth: SourceAuthContext): Promise<boolean> {
+    assertOwner(auth);
+    const id = readNonEmptyString(sourceId, 'sourceId');
+    await this.#db.query(
+      'DELETE FROM source_attribution_links WHERE x_source_id = $1 OR wallet_source_id = $1',
+      [id],
+    );
+    await this.#db.query('DELETE FROM source_cursors WHERE source_id = $1', [id]);
+    const result = await this.#db.query<{ id: string }>(
+      'DELETE FROM trusted_sources WHERE id = $1 RETURNING id',
+      [id],
+    );
+    return result.rows.length > 0;
+  }
+
   async listSources(dataSource?: RecordDataSource): Promise<readonly TrustedSource[]> {
     const result =
       dataSource === undefined
