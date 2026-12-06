@@ -736,12 +736,12 @@ function Addresses() {
 
 function ConsoleNav({section}: {section: AdminSection}) {
   const activeSection = section === 'review' ? 'transactions' : section
-  return <nav className="console-nav" aria-label="Admin navigation">
+  return <nav className="console-nav" aria-label="Operator navigation">
     {navGroups.map(({label, items}) => <div key={label}>
       <p className="console-nav-label">{label}</p>
       {items.map(key => {
         const {label: title, icon: Icon} = sections[key]
-        return <a key={key} href={'#/' + key} aria-current={key === activeSection ? 'page' : undefined}>
+        return <a className="plain-button" key={key} href={'#/' + key} aria-current={key === activeSection ? 'page' : undefined}>
           <Icon size={18} strokeWidth={1.7} aria-hidden="true"/>{title}
         </a>
       })}
@@ -768,7 +768,7 @@ function Admin() {
       if (!controller.signal.aborted) setSession(response.ok ? 'signed-in' : 'signed-out')
     }).catch(() => {
       if (!controller.signal.aborted) {
-        setError('Could not check the admin session.')
+        setError('Could not check the operator session.')
         setSession('signed-out')
       }
     })
@@ -824,19 +824,19 @@ function Admin() {
     <SkipLink/>
     <header className={signedIn ? 'console-header' : undefined}><div className="frame header admin-header">
       <a className="brand" href={signedIn ? '#/overview' : '/#/about'} aria-label="Kantora"><img className="brand-mark" src="/mark.svg" width="32" height="32" alt=""/>Kantora</a>
-      <span className="admin-label">Admin</span>
+      <span className="admin-label">Operator</span>
       {signedIn ? <details className="operator-menu">
-        <summary>Operator<ChevronDown size={14} aria-hidden="true"/></summary>
-        <div><a href="/">Public site<ArrowUpRight size={14} aria-hidden="true"/></a>
-          <button type="button" disabled={pending} onClick={() => { void signOut() }}>Sign out</button></div>
+        <summary className="plain-button">Session<ChevronDown size={14} aria-hidden="true"/></summary>
+        <div><a className="plain-button" href="/">Public site<ArrowUpRight size={14} aria-hidden="true"/></a>
+          <button className="plain-button" type="button" disabled={pending} onClick={() => { void signOut() }}>Sign out</button></div>
       </details> : <a className="workspace-link" href="/">Public site<ArrowUpRight size={16} aria-hidden="true"/></a>}
     </div></header>
     <div className={signedIn ? 'console-shell' : 'console-entry'}>
       {signedIn && <aside className="console-sidebar"><ConsoleNav section={section}/></aside>}
       <main className={signedIn ? 'admin-main console-main' : 'frame admin-main admin-entry'} id="content" tabIndex={-1}>
-      {session === 'checking' ? <WaitProgress label="Checking admin session…"/>
+      {session === 'checking' ? <WaitProgress label="Checking operator session…"/>
         : session === 'signed-out' ? <section className="admin-login" aria-labelledby="admin-login-title">
-          <h1 id="admin-login-title">Admin sign-in</h1>
+          <h1 id="admin-login-title">Operator sign-in</h1>
           <p>Manage Kantora’s research sources and testnet Trader.</p>
           <form className="setup-form" onSubmit={event => { void signIn(event) }}>
             <label>Password

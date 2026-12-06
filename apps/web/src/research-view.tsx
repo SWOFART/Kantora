@@ -4,17 +4,7 @@ import type { ResearchSignalOffer } from '../../../packages/contracts/src/resear
 import { useAPI } from './api'
 import { WaitProgress } from './progress'
 import { Empty, Expandable, Fields } from './ui-primitives'
-import { date, networkName } from './watch-data'
-
-function formatPrice(offer: ResearchSignalOffer) {
-  const unit = offer.network === 'hedera-testnet' && offer.paymentAsset === '0.0.429274' ? 'USDC'
-    : offer.paymentAsset === 'HBAR' ? 'HBAR' : undefined
-  if (!unit) return `${offer.priceBaseUnits} base units · ${offer.paymentAsset}`
-  const decimals = unit === 'USDC' ? 6 : 8
-  const digits = offer.priceBaseUnits.padStart(decimals + 1, '0')
-  const fraction = digits.slice(-decimals).replace(/0+$/, '')
-  return digits.slice(0, -decimals) + (fraction ? '.' + fraction : '') + ' ' + unit
-}
+import { date, formatPaymentPrice, networkName } from './watch-data'
 
 const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
 
@@ -49,11 +39,15 @@ function Offer({offer, x402Ready}: {offer: ResearchSignalOffer; x402Ready: boole
         <p>{networkName(offer.network)} · Expires <time dateTime={offer.expiresAt}>{date(offer.expiresAt)}</time></p>
         <h2>{offer.asset.symbol} · {topics[offer.topic] ?? offer.topic}</h2>
       </div>
-      <strong>{formatPrice(offer)}</strong>
+      <div className="offer-price">
+        <strong>{formatPaymentPrice(offer.priceBaseUnits, offer.paymentAsset)}</strong>
+        <span>per signal</span>
+      </div>
     </div>
     <Expandable title={x402Ready ? 'Connect an agent or buy from the CLI' : 'Offer details'}>
       <Fields items={[
         ['Payment network', networkName(offer.network)],
+        ['Protocol amount', `${offer.priceBaseUnits} base units · ${offer.paymentAsset}`],
         ['Payment recipient', offer.recipient],
         ['Signal validity', String(offer.validitySeconds) + ' seconds'],
       ]}/>

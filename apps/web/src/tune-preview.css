@@ -7,16 +7,22 @@
 
 [data-tune][data-tone=dark] {
   color-scheme: dark;
-  color: #f0f0f0;
-  background: #171717;
-  --canvas: #171717;
-  --line: #565656;
-  --muted: #bebebe;
-  --ink: #f3f3f3;
-  --tune-canvas: #171717;
-  --tune-paper: #222;
-  --tune-hover: #303030;
+  color: var(--ink);
+  background: var(--tune-canvas);
+  --canvas: var(--tune-canvas);
+  --line: #37373e;
+  --muted: #bbb9c4;
+  --ink: #f0eff3;
+  --tune-canvas: #101013;
+  --tune-paper: #19191d;
+  --tune-hover: #232329;
   --tune-nav-border: #686868;
+  --button-line: #565656;
+  --button-fill: #e4e4e4;
+  --button-fill-ink: #171717;
+  --button-fill-hover: #fff;
+  --button-surface: #222;
+  --button-surface-hover: #303030;
 }
 
 [data-tune] .header { --tune-nav-surface: var(--tune-paper); }
@@ -110,7 +116,7 @@
   background: var(--tune-paper);
 }
 
-[data-tune][data-tone=dark] :is(.watch-card:hover, .activity-row:hover, .plain-button:hover, .source-add[aria-expanded=true]) {
+[data-tune][data-tone=dark] :is(.watch-card:hover, .activity-row:hover, .source-add[aria-expanded=true]) {
   background: var(--tune-hover);
 }
 
@@ -128,19 +134,12 @@
 
 [data-tune][data-tone=dark] :is(.grid-history-link:hover, .grid-copy:hover) { background: var(--tune-hover); }
 
-[data-tune][data-tone=dark] :is(.grid-mark, .plain-button, .setup-form input, .setup-form select, .setup-form textarea, .agent-search input, .skip:focus) {
+[data-tune][data-tone=dark] :is(.grid-mark, .setup-form input, .setup-form select, .setup-form textarea, .agent-search input, .skip:focus) {
   color: var(--ink);
   border-color: var(--line);
   background: var(--tune-paper);
 }
 
-[data-tune][data-tone=dark] .solid-button {
-  color: #171717;
-  border-color: #e4e4e4;
-  background: #e4e4e4;
-}
-
-[data-tune][data-tone=dark] .solid-button:hover { background: white; }
 [data-tune][data-tone=dark] [data-variant=segmented] { background: #303030; }
 
 [data-tune][data-tone=dark] [data-variant=segmented] a[aria-current] {

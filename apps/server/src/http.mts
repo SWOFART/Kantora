@@ -187,9 +187,11 @@ export async function buildHealthPayload(options: HttpServerOptions): Promise<He
         : options.trustedSources.listSources('live'),
       options.ingestionStore.listSourceHealth(),
     ]);
+    const registeredIds = new Set(registeredSources.map(source => source.id));
     ingestion = evaluateSourceFreshness({
       registeredSources,
-      cursorStates,
+      cursorStates: options.trustedSources === undefined
+        ? cursorStates : cursorStates.filter(state => registeredIds.has(state.sourceId)),
       staleThresholdMs: options.sourceStaleThresholdMs ?? 180_000,
       nowMs,
       startedAtMs,

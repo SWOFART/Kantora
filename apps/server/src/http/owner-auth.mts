@@ -40,7 +40,7 @@ export function createOwnerSessions(password: string | undefined, now = Date.now
         return Response.json({ message: 'Admin request required.' }, { status: 403 });
       }
       if (expected === undefined) {
-        return Response.json({ message: 'Admin access is not configured.' }, { status: 403 });
+        return Response.json({ message: 'Operator access is not configured.' }, { status: 403 });
       }
       const timestamp = now();
       if (timestamp >= resetFailuresAt) {
@@ -52,7 +52,7 @@ export function createOwnerSessions(password: string | undefined, now = Date.now
       }
       if (typeof candidate !== 'string' || !timingSafeEqual(hash(candidate), expected)) {
         failedAttempts++;
-        return Response.json({ message: 'Incorrect admin password.' }, { status: 403 });
+        return Response.json({ message: 'Incorrect password.' }, { status: 403 });
       }
       failedAttempts = 0;
       for (const [id, expiry] of sessions) {

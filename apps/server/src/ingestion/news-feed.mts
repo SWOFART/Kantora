@@ -96,8 +96,8 @@ export function createNewsReader({
         seen.add(item.url);
         return true;
       }),
-      feeds: feeds.map(({ id, label, group }) => ({
-        id, label, group, status: cache.get(id)?.status ?? 'unavailable',
+      feeds: feeds.map(({ id, label, group, url }) => ({
+        id, label, group, url, status: cache.get(id)?.status ?? 'unavailable',
       })),
     };
   };

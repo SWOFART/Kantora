@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ArrowUpRight, ShieldCheck } from 'lucide-react'
 import { Empty, Expandable, External } from './ui-primitives'
 import { WaitProgress } from './progress'
+import { formatPaymentPrice, networkName } from './watch-data'
 
 interface AgentIdentity {
   ensName: string
@@ -72,7 +73,9 @@ interface VerificationState {
 
 function AgentPayment({preferences}: {preferences: NonNullable<AgentIdentity['paymentPreferences']>}) {
   return <>
-    <div><dt>x402 price</dt><dd>{preferences.priceBaseUnits} base units ({preferences.asset})</dd></div>
+    <div><dt>Price per signal</dt><dd><span>{formatPaymentPrice(preferences.priceBaseUnits, preferences.asset)}</span>
+      {preferences.network && <span className="payment-network">{networkName(preferences.network)}</span>}
+    </dd></div>
     {preferences.recipientAccountId && <div><dt>Payment recipient</dt><dd>{preferences.recipientAccountId}</dd></div>}
   </>
 }
@@ -280,7 +283,7 @@ export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
 
   if (dirLoading) return <WaitProgress label="Loading Research identity…"/>
   if (dirError) return <Empty error>{dirError}</Empty>
-  if (!requestedResearch) return <Empty>Trader and Treasury profiles are in the <a href="/admin">operator workspace</a>.</Empty>
+  if (!requestedResearch) return <Empty>Trader and Treasury profiles are in the <a href="/operator">operator workspace</a>.</Empty>
   if (!research) return <Empty>Research identity is unavailable.</Empty>
 
   return <div className="stack">

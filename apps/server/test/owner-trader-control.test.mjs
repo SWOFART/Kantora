@@ -345,6 +345,12 @@ test('owner trader control routes, upgraded /llms.txt, and X-attached manual not
     const attachedBody = await attachedNoteRes.json();
     assert.equal(attachedBody.event.sourceId, xSource.id);
     assert.equal(attachedBody.event.evidence.url, 'https://kantora.kapustazh.dev/#/activity');
+    const storedNoteRes = await globalThis.fetch(
+      `${baseUrl}/api/events/${encodeURIComponent(attachedBody.event.id)}`,
+      {headers: ownerHeaders},
+    );
+    assert.equal(storedNoteRes.status, 200);
+    assert.equal((await storedNoteRes.json()).event.postUrl, undefined);
   } finally {
     worker.stop();
     await new Promise((resolveClose) => server.close(resolveClose));

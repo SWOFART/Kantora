@@ -59,8 +59,8 @@ export function SystemStatusStrip({health}: {health?: Health}) {
 }
 
 export function networkName(network: string) {
-  if (network === 'hedera-testnet') return 'Hedera Testnet'
-  if (network === 'hedera-mainnet') return 'Hedera Mainnet'
+  if (network === 'hedera-testnet' || network === 'hedera:testnet' || network === 'hedera:296') return 'Hedera Testnet'
+  if (network === 'hedera-mainnet' || network === 'hedera:mainnet' || network === 'hedera:295') return 'Hedera Mainnet'
   if (network === 'ethereum-mainnet') return 'Ethereum Mainnet'
   if (network === 'ethereum-sepolia' || network === 'sepolia') return 'Ethereum Sepolia'
   return network
@@ -106,6 +106,13 @@ export function formatBaseUnits(baseUnits: string, asset: string): string {
     return `${shortFrac ? `${whole}.${shortFrac}` : whole} ${symbol}`
   }
   return `${full} ${symbol}`
+}
+
+export function formatPaymentPrice(baseUnits: string, asset: string) {
+  const { symbol, decimals } = assetMeta(asset)
+  return decimals > 0
+    ? baseUnitsToDecimalInput(baseUnits, asset) + ' ' + symbol
+    : baseUnits + ' base units (' + asset + ')'
 }
 
 export function decimalInputToBaseUnits(value: string, asset: string): string | null {

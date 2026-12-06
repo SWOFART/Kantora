@@ -73,3 +73,13 @@ A checks the public URL from outside the team and captures the demo. B supplies 
 ## Release boundary
 
 Use testnet for automated trading. Research sells signed signals with x402. Revisit staking after this release, once the team has defined an objectively verifiable claim, dispute window and payout rule. The first live pair, X API access and Rhizo model quality are validation tasks in the milestones above.
+
+## Payments backlog
+
+| Work | Acceptance |
+|---|---|
+| Ethereum x402 settlement | Settle an actual on-chain research payment from a separate buyer on Ethereum Sepolia. Record chain, asset, decimals, amount, payer, recipient and receipt. Retry the same request and verify a single charge. Ethereum Mainnet remains read-only. |
+| Uniswap v4 on Sepolia | Show the Research payment and Uniswap swap as separate receipts. Check the execution quote, Treasury budget and single-use permit, minimum output and settlement. Include a run that skips the swap when approval or execution checks fail. |
+| Evidence-driven payments and decisions | Ingest an original post from a tracked account, a protocol announcement or a finalized wallet event. Generate the signal offer and payment decision from that evidence and current policy. Demonstrate two different inputs producing a bounded testnet payment or skip. Label hypothetical replays as simulations and keep them out of the settlement ledger. |
+
+Use the existing X Recent Search or timeline adapter for the first live input. In the deployed environment, confirm API access and import one original post from a tracked account. Check the numeric author ID, original permalink and deduplication before using it as evidence. Public examples for a replay include [Arthur Hayes on X](https://x.com/CryptoHayes/status/2113877751803642092) and [Uniswap's v4 announcement](https://x.com/Uniswap/status/1885329579495080248).

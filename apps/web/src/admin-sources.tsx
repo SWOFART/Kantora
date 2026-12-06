@@ -3,7 +3,7 @@ import type { EventFeedResponse, EventRead } from '../../../packages/contracts/s
 import { Plus } from 'lucide-react'
 import { NewsView } from './news-view'
 import { State, useAPI } from './api'
-import { coindeskFeed, SourceSetup, sourceSetup } from './source-setup'
+import { SourceSetup, sourceSetup } from './source-setup'
 import {
   DirectXPolicyPanel,
   LinkAttributionPanel,
@@ -17,20 +17,23 @@ import { date, groupKeys, groups, networkName, type AttributionLink, type Group,
 const sourceTabLabels: Record<Group, string> = {
   wallets: 'Watched wallets',
   x: 'X accounts',
-  news: 'Research feeds',
+  news: 'News feeds',
 }
+
+const walletCandidates = [
+  {label: 'Arthur Hayes 4', address: '0x6cd66dbdfe289ab83d7311b668ada83a12447e21', tx: '0x17d28aaa0824cbb2db26261dfb7f715d3fe649ca1363abb8fc3c46ce67fc7b11'},
+  {label: 'Justin Sun', address: '0x3ddfa8ec3052539b6c9549f12cea2c295cff5296', tx: '0x0ccc865fcd77684a7dc27817b98464f7302c7c9f8b873916aa23fcf8d45ec03a'},
+]
 
 function sourceTitle(source: ManagedSource) {
   const handle = source.handle?.replace(/^@+/, '')
   return source.displayName || source.label || (handle ? '@' + handle : source.address || source.id)
 }
 
-const marketTerms = /\b(bitcoin|btc|ethereum|eth|hedera|hbar|defi|crypto|stablecoins?|blockchain|liquidity|staking|uniswap|saucerswap|usdc|solana|airdrop)\b|\bon[- ]chain\b|0x[\da-f]{40}\b/i
-
-function marketPostUrl(event: EventRead) {
-  if (event.eligibleForDecision !== true && !marketTerms.test(event.summary ?? '')) return undefined
+function originalPostUrl(event: EventRead) {
   try {
-    const url = new URL(event.postUrl ?? event.evidenceUrl)
+    if (!event.postUrl) return undefined
+    const url = new URL(event.postUrl)
     if (url.protocol === 'https:' && ['x.com', 'twitter.com', 'www.x.com', 'www.twitter.com'].includes(url.hostname)
       && /\/status\/\d+(?:\/|$)/.test(url.pathname)) {
       return url.href
@@ -43,6 +46,7 @@ function marketPostUrl(event: EventRead) {
 
 export function AdminSources({group}: {group: Group}) {
   const [adding, setAdding] = useState(false)
+  const [wallet, setWallet] = useState<(typeof walletCandidates)[number]>()
   const launch = useRef<HTMLButtonElement>(null)
   const [revision, setRevision] = useState(0)
   const sources = useAPI<{sources: ManagedSource[]}>('/sources', revision)
@@ -64,6 +68,8 @@ export function AdminSources({group}: {group: Group}) {
     const walletSources = getSources('wallets')
     const action = sourceSetup[group].action
     const refresh = () => { setRevision(value => value + 1) }
+    const candidates = walletCandidates.filter(candidate =>
+      !walletSources.some(source => source.network === 'ethereum-mainnet' && source.address?.toLowerCase() === candidate.address))
     return <div className="stack">
       <Tabs
         label="Source type"
@@ -76,15 +82,14 @@ export function AdminSources({group}: {group: Group}) {
       />
       <section className="source-setup">
         <div className="source-setup-bar">
-          <strong>{{wallets: 'Wallet watchlist', x: 'Tracked X accounts', news: 'Feeds used by Research'}[group]}</strong>
+          <strong>{{wallets: 'Wallet watchlist', x: 'Tracked X accounts', news: 'Headlines and Research ingestion'}[group]}</strong>
           <button ref={launch} className="plain-button source-add" aria-controls="source-form" aria-expanded={adding}
-            aria-disabled={adding} onClick={() => { setAdding(true); }}><Plus size={16} aria-hidden="true"/>{action}</button>
+            aria-disabled={adding} onClick={() => { setWallet(undefined); setAdding(true) }}><Plus size={16} aria-hidden="true"/>{action}</button>
         </div>
         <div id="source-form" className="source-form-reveal" data-open={adding} aria-hidden={!adding} inert={!adding}>
           <div className="source-form-clip">
-            <SourceSetup group={group} open={adding}
+            <SourceSetup key={wallet?.address ?? 'manual'} group={group} open={adding} wallet={wallet}
               xAutoResolve={research?.xTimelineConfigured === true}
-              feedAdded={list.some(source => source.feedUrl?.replace(/\/$/, '') === coindeskFeed.slice(0, -1))}
               onCancel={() => {
                 setAdding(false)
                 launch.current?.focus({preventScroll: true})
@@ -95,10 +100,24 @@ export function AdminSources({group}: {group: Group}) {
           </div>
         </div>
       </section>
-      {list.map(source => {
+      {group === 'x' && research?.xTimelineConfigured === false && <p className="section-description">
+        Fetching original posts requires X API access. Previously fetched posts remain available.
+      </p>}
+      {group === 'wallets' && candidates.length > 0 && <Expandable title="Suggested Ethereum wallets">
+        <ul className="publisher-list">{candidates.map(candidate => <li className="publisher-row" key={candidate.address}>
+          <div className="publisher-details">
+            <strong><External url={'https://etherscan.io/address/' + candidate.address}>{candidate.label}</External></strong>
+            <span>Etherscan label · <External url={'https://etherscan.io/tx/' + candidate.tx}>Transaction evidence</External></span>
+          </div>
+          <button className="plain-button" type="button" aria-controls="source-form"
+            onClick={() => { setWallet(candidate); setAdding(true) }}>Use address</button>
+        </li>)}</ul>
+      </Expandable>}
+      {group !== 'news' && list.map(source => {
           const state = details.data?.sources.find(item => item.sourceId === source.id)
           const relatedLinks = links.data?.links.filter(
-            link => link.xSourceId === source.id || link.walletSourceId === source.id,
+            link => (link.xSourceId === source.id || link.walletSourceId === source.id)
+              && walletSources.some(walletSource => walletSource.id === link.walletSourceId),
           ) ?? []
           const fields: [string, ReactNode][] = []
           if (source.handle) {
@@ -106,9 +125,10 @@ export function AdminSources({group}: {group: Group}) {
             fields.push(['Account', <External url={'https://x.com/' + encodeURIComponent(handle)}>{'@' + handle}</External>])
           }
           if (source.xUserId) fields.push(['X user ID', source.xUserId])
-          if (source.network) fields.push(['Blockchain', networkName(source.network)])
-          if (source.address) fields.push(['Address', source.address])
-          if (source.feedUrl) fields.push(['Feed', <External url={source.feedUrl}>Open feed</External>])
+          if (source.network) fields.push(['Network', networkName(source.network)])
+          if (source.address) fields.push(['Address', source.network === 'ethereum-mainnet'
+            ? <External url={'https://etherscan.io/address/' + encodeURIComponent(source.address)}>{source.address}</External>
+            : source.address])
           if (source.enabled === false) {
             fields.push(['Monitoring', 'Paused'])
           } else if (state) {
@@ -140,7 +160,7 @@ export function AdminSources({group}: {group: Group}) {
           })
           const sourceEvents = events.data?.events.filter(event => event.sourceId === source.id)
             .flatMap(event => {
-              const url = group === 'x' ? marketPostUrl(event) : event.evidenceUrl
+              const url = group === 'x' ? originalPostUrl(event) : event.evidenceUrl
               return url ? [{event, url}] : []
             })
             .sort((a, b) => (b.event.publishedAt ?? b.event.observedAt).localeCompare(a.event.publishedAt ?? a.event.observedAt))
@@ -148,7 +168,7 @@ export function AdminSources({group}: {group: Group}) {
           return <Expandable key={source.id} title={sourceTitle(source) + (source.enabled === false ? ' · Paused' : '')}>
             {fields.length > 0 ? <Fields items={fields}/> : <Empty>Source details unavailable.</Empty>}
             <section className="source-activity">
-              <h3>{group === 'x' ? 'Recent market posts' : group === 'wallets' ? 'Recent wallet activity' : 'Latest ingested headlines'}</h3>
+              <h3>{group === 'x' ? 'Recent X posts' : 'Recent wallet activity'}</h3>
               {events.loading ? <p className="policy-muted">Loading source activity…</p> : events.error ? <Empty error>Could not load source activity.</Empty>
                 : sourceEvents?.length ? <ul className="source-activity-list">{sourceEvents.map(({event, url}) => (
                   <li key={event.id} className="source-activity-item">
@@ -156,7 +176,7 @@ export function AdminSources({group}: {group: Group}) {
                     {url !== event.evidenceUrl && <External url={event.evidenceUrl}>Primary evidence</External>}
                     <time dateTime={event.publishedAt ?? event.observedAt}>{date(event.publishedAt ?? event.observedAt)}</time>
                   </li>
-                ))}</ul> : <p className="policy-muted">{group === 'x' ? 'No ingested market posts with a source link.' : 'No activity recorded for this source.'}</p>}
+                ))}</ul> : <p className="policy-muted">{group === 'x' ? 'No original posts fetched yet.' : 'No activity recorded for this source.'}</p>}
             </section>
             {source.kind === 'x_profile' && source.xUserId && (
               <DirectXPolicyPanel xUserId={source.xUserId} onUpdated={refresh}/>
@@ -167,11 +187,8 @@ export function AdminSources({group}: {group: Group}) {
       {group === 'wallets' && list.length > 0 && poolCount !== undefined && <Expandable title="DEX swap verification">
         <Fields items={[[ 'Supported pools', poolCount ]]}/>
       </Expandable>}
-      {group === 'news' ? <section className="stack operator-section">
-        <h2>Market and protocol headlines</h2>
-        <p className="section-description">Read-only headlines. Feeds configured above supply the Research worker.</p>
-        <NewsView/>
-      </section> : <Expandable title="Advanced source tools">
+      {group === 'news' ? <NewsView managedFeeds={list} ingestedEvents={events.data?.events ?? []} onUpdated={refresh}/>
+        : <Expandable title="Advanced source tools">
         <ManualImportPanel xSources={xSources} onImported={refresh}/>
         <LinkAttributionPanel xSources={xSources} walletSources={walletSources} onLinked={refresh}/>
       </Expandable>}

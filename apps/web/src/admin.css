@@ -1,15 +1,7 @@
 html[data-page=admin][data-tone=dark] {
-  --tune-canvas: #101013;
-  --tune-paper: #19191d;
-  --tune-hover: #232329;
-  --line: #37373e;
-  --ink: #f0eff3;
-  --muted: #bbb9c4;
   --status-ok: #87cba5;
   --status-pending: #e0b775;
   --status-error: #eea8a6;
-  background: var(--tune-canvas);
-  color: var(--ink);
 }
 html[data-page=admin][data-tone=dark] .console-header { background: var(--tune-canvas); }
 [data-page=admin] #root { grid-template-columns: minmax(0, 1fr); }
@@ -17,55 +9,53 @@ html[data-page=admin][data-tone=dark] .console-header { background: var(--tune-c
 .console-header .brand { display: flex; align-items: center; gap: 9px; }
 .console-shell { display: grid; grid-template-columns: 214px minmax(0, 1fr); min-width: 0; }
 .console-sidebar { padding: 20px 12px; border-inline-end: 1px solid var(--line); }
+:is(.console-nav, .operator-menu) {
+  --button-line: var(--line);
+  --button-surface: var(--tune-canvas);
+  --button-surface-hover: var(--tune-paper);
+}
 .console-nav { position: sticky; top: 20px; display: grid; gap: 11px; }
-.console-nav > div { display: grid; gap: 2px; }
+.console-nav > div { display: grid; gap: 5px; }
 .console-nav > div + div { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
 .console-nav-label { margin: 0 0 3px; padding-inline: 11px; color: var(--muted); font-size: .75rem; font-weight: 580; }
-.console-nav a {
-  display: flex;
-  align-items: center;
+.console-nav .plain-button {
   gap: 11px;
   min-height: 38px;
   padding: 8px 11px;
-  border-radius: 7px;
   color: var(--muted);
   font-weight: 580;
 }
-.console-nav a:hover { background: var(--tune-paper); color: var(--ink); }
-.console-nav a[aria-current=page] { background: var(--tune-hover); color: var(--ink); font-weight: 650; }
+.console-nav .plain-button:hover { color: var(--ink); }
+.console-nav .plain-button[aria-current=page] {
+  border-color: var(--tune-nav-border);
+  color: var(--ink);
+  font-weight: 650;
+}
 .console-nav svg { flex: 0 0 18px; }
 .console-main { width: 100%; max-width: 1330px; margin-inline: auto; padding: 32px clamp(20px, 3.2vw, 48px) 68px; min-width: 0; }
 .console-main > h1 { font-size: 2.15rem; letter-spacing: -.035em; margin: 0 0 22px; }
 .console-main .stack { grid-template-columns: minmax(0, 1fr); }
 .console-main h2 { font-size: 1.15rem; letter-spacing: -.025em; }
-[data-page=admin][data-tone=dark] .console-main .solid-button { background: var(--ink); color: var(--tune-canvas); border-color: var(--ink); }
-.console-main .solid-button:hover { filter: brightness(1.08); }
 .console-main a, .console-main time, .console-main dd { overflow-wrap: anywhere; }
 .console-stack { display: grid; gap: 24px; }
-.console-panel { min-width: 0; background: var(--tune-paper); border: 1px solid var(--line); border-radius: 12px; }
+.console-panel { min-width: 0; background: var(--tune-paper); border: 1px solid var(--line); border-radius: var(--panel-radius); }
 .console-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .operator-menu { position: relative; margin-inline-start: auto; }
-.operator-menu summary, .operator-menu a, .operator-menu button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  cursor: pointer;
-}
 .operator-menu summary { list-style: none; }
 .operator-menu summary::-webkit-details-marker { display: none; }
+.operator-menu[open] > summary { border-color: var(--tune-nav-border); }
 .operator-menu > div {
   z-index: 3;
   position: absolute;
   inset: calc(100% + 6px) 0 auto auto;
   width: 158px;
+  display: grid;
+  gap: 4px;
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--tune-paper);
+  background: var(--tune-canvas);
 }
-.operator-menu :is(a, button) { padding: 0 9px; width: 100%; background: transparent; color: inherit; border: 0; justify-content: space-between; }
-.operator-menu :is(a, button):hover { background: var(--tune-hover); }
+.operator-menu > div .plain-button { padding-inline: 9px; justify-content: space-between; }
 .overview-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(245px, 1fr); gap: 16px; align-items: start; }
 .trader-profile, .venue-panel { padding: 18px; }
 .profile-header, .profile-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
@@ -115,7 +105,7 @@ html[data-page=admin][data-tone=dark] .console-header { background: var(--tune-c
 .console-filter select, .console-search {
   min-height: 42px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   padding: 0 10px;
   background: var(--tune-paper);
   color: var(--ink);
@@ -204,6 +194,14 @@ fieldset.limit-fields { border: 0; min-width: 0; margin: 0; padding: 0; }
 .loop-form { max-width: none; }
 .loop-form .limit-fields { grid-template-columns: minmax(110px, .75fr) minmax(0, 1.3fr); gap: 10px; }
 .loop-form label { font-size: .86rem; }
+.source-form-note { margin: 0; color: var(--muted); font-size: .86rem; }
+.publisher-list { list-style: none; margin: 0; padding: 0; }
+.publisher-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 12px 18px; }
+.publisher-row + .publisher-row { border-block-start: 1px solid var(--line); }
+.publisher-row .source-actions { border-block-start: 0; padding: 0; }
+.publisher-details { display: grid; gap: 3px; min-width: 0; }
+.publisher-details > span { color: var(--muted); font-size: .84rem; }
+.publisher-posts { flex: 0 0 100%; padding-inline-start: 18px; margin: 2px 0 0; }
 .loop-form label small { margin-inline-start: 4px; color: var(--muted); font-size: .76rem; font-weight: 400; }
 .loop-interval { position: relative; }
 .loop-interval input { padding-inline-end: 2.5rem; appearance: textfield; }
@@ -229,8 +227,7 @@ fieldset.limit-fields { border: 0; min-width: 0; margin: 0; padding: 0; }
   .console-nav > div { display: flex; flex-wrap: wrap; }
   .console-nav > div + div { border: 0; padding: 0; }
   .console-nav-label { display: none; }
-  .console-nav a { min-height: 36px; padding-inline: 8px; }
-  .console-nav a { white-space: nowrap; }
+  .console-nav .plain-button { min-height: 36px; padding-inline: 8px; white-space: nowrap; }
   .console-main { padding: 22px 16px 52px; }
   .console-header .admin-header { padding-inline: 16px; }
   .transaction-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

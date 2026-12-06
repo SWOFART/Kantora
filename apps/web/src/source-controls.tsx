@@ -103,7 +103,7 @@ export function SourceOwnerControls({
         body: JSON.stringify({ enabled: !isEnabled }),
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Your admin session ended. Sign in again.')
+        setError('Your operator session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -132,7 +132,7 @@ export function SourceOwnerControls({
         redirect: 'error',
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Your admin session ended. Sign in again.')
+        setError('Your operator session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -338,7 +338,7 @@ export function DirectXPolicyPanel({
         },
       )
       if (response.status === 401 || response.status === 403) {
-        setError('Your admin session ended. Sign in again.')
+        setError('Your operator session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -628,7 +628,7 @@ export function LinkAttributionPanel({
         }),
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Your admin session ended. Sign in again.')
+        setError('Your operator session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -832,7 +832,7 @@ export function ManualImportPanel({
         body: JSON.stringify(payload),
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Your admin session ended. Sign in again.')
+        setError('Your operator session ended. Sign in again.')
         return
       }
       const body: unknown = await response.json().catch(() => null)

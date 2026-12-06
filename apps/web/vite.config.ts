@@ -2,16 +2,14 @@ import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig, type Connect, type Plugin, type ProxyOptions } from 'vite'
 
-const rewriteAdmin: Connect.NextHandleFunction = (request, _response, next) => {
-  if (/^\/admin\/?(\?.*)?$/.test(request.url ?? '')) {
-    request.url = request.url?.replace(/^\/admin\/?/, '/admin.html')
-  }
+const rewriteOperator: Connect.NextHandleFunction = (request, _response, next) => {
+  request.url = request.url?.replace(/^\/(?:operator|admin)\/?(?=\?|$)/, '/admin.html')
   next()
 }
-const adminRoute: Plugin = {
-  name: 'kantora-admin-entry',
-  configureServer(server) { server.middlewares.use(rewriteAdmin) },
-  configurePreviewServer(server) { server.middlewares.use(rewriteAdmin) },
+const operatorRoute: Plugin = {
+  name: 'kantora-operator-entry',
+  configureServer(server) { server.middlewares.use(rewriteOperator) },
+  configurePreviewServer(server) { server.middlewares.use(rewriteOperator) },
 }
 
 const adminSession = /^\/api\/owner\/session\/?$/
@@ -40,7 +38,7 @@ const apiProxy: ProxyOptions = {
       ((method === 'PATCH' || method === 'DELETE') && sourceChange.test(path))
     if (ownerWrite) {
       if (request.headers['x-kantora-admin'] === '1') return
-      response.writeHead(403, {'Content-Type': 'application/json'}).end(JSON.stringify({message: 'Admin access required.'}))
+      response.writeHead(403, {'Content-Type': 'application/json'}).end(JSON.stringify({message: 'Operator access required.'}))
     } else {
       response.writeHead(405, {Allow: 'GET, HEAD'}).end()
     }
@@ -54,7 +52,7 @@ const proxy = {
 }
 
 export default defineConfig({
-  plugins: [adminRoute, tailwindcss()],
+  plugins: [operatorRoute, tailwindcss()],
   build: {
     rollupOptions: {
       input: {

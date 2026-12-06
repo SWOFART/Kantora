@@ -2,6 +2,7 @@ import { createNewsReader } from './ingestion/news-feed.mts';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { normalizeChainAddress } from '../../../packages/contracts/src/canonical-json.mts';
 import { loadServerConfig } from './config.mts';
 import { addressFromPrivateKey } from './evm/treasury-permit.mts';
 import { UNISWAP_V4_DEPLOYMENTS } from './evm/uniswap-v4-gateway.mts';
@@ -66,11 +67,30 @@ import { createKantoraWorker, loadWorkerLoopSchedules } from './worker.mts';
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(CURRENT_DIR, '..', '..', '..');
 
+function safeAddressFromKey(key: string | undefined): string | undefined {
+  if (!key) return undefined;
+  try {
+    return addressFromPrivateKey(key);
+  } catch {
+    return undefined;
+  }
+}
+
 async function start(): Promise<void> {
   const config = loadServerConfig(REPO_ROOT);
   const pool = createDbPool(config.databaseUrl);
   const dbClient = createPgTransactionalClient(pool);
-  const trustedSources = new PostgresTrustedSourceStore(dbClient);
+  const excludedWallets = new Set([
+    ...Object.values(config.hederaManifest.accounts).flatMap(({ accountId, evmAddress }) => [accountId, evmAddress]),
+    config.hederaManifest.saucerSwap.routerId,
+    config.hederaManifest.saucerSwap.routerAddress,
+    config.hederaManifest.saucerSwap.quoterId,
+    config.hederaManifest.saucerSwap.quoterAddress,
+    // Team wallets used for the market walk-through and the funding acceptance run.
+    '0.0.11749713',
+    '0.0.11750812',
+  ].filter(address => address !== null).map(normalizeChainAddress));
+  const trustedSources = new PostgresTrustedSourceStore(dbClient, excludedWallets);
   const ingestionStore = new PostgresDurableIngestionStore(dbClient);
   const researchPurchaseStore = new PostgresResearchPurchaseStore(dbClient);
   const decisions = new PostgresTraderDecisionStore(dbClient);
@@ -91,7 +111,8 @@ async function start(): Promise<void> {
       trustedSources,
       enableCoinDeskRss: config.enableCoinDeskRss,
       coinDeskRssUrl: config.coinDeskRssUrl,
-      hederaWatchAccountId: config.hederaWatchAccountId,
+      hederaWatchAccountId: config.hederaWatchAccountId === null
+        || excludedWallets.has(normalizeChainAddress(config.hederaWatchAccountId)) ? null : config.hederaWatchAccountId,
     });
     console.log(
       JSON.stringify({
@@ -326,12 +347,19 @@ async function start(): Promise<void> {
       feeBaseUnits: topUpFee, perTransferBaseUnits: topUpCap, dailyBaseUnits: topUpDaily,
       mirrorUrl: config.hederaManifest.mirrorNodeUrl, paused,
     }) : undefined;
+  for (const address of [
+    sepoliaFallback?.deployerAddress, sepoliaFallback?.treasurySigner,
+    evmSettings?.payerEvmAddress, safeAddressFromKey(evmTraderKey), safeAddressFromKey(evmTreasurySignerKey),
+  ]) {
+    if (address) excludedWallets.add(normalizeChainAddress(address));
+  }
   const offerSync =
     x402Service !== undefined && researchRecipient !== null
       ? (now: Date) =>
           publishEligibleOffersForLiveEvents({
             ingestionStore,
             trustedSources,
+            excludedWallets,
             x402Service,
             recipientAccountId: researchRecipient,
             paymentAsset: config.research.offerPaymentAsset,
@@ -401,14 +429,6 @@ async function start(): Promise<void> {
     }),
   });
 
-  const safeAddressFromKey = (key: string | undefined): string | undefined => {
-    if (!key) return undefined;
-    try {
-      return addressFromPrivateKey(key);
-    } catch {
-      return undefined;
-    }
-  };
   const parseUintField = (value: unknown, field: string): bigint | undefined => {
     if (value === undefined) return undefined;
     if (typeof value !== 'string' || !/^\d{1,78}$/.test(value.trim())) {

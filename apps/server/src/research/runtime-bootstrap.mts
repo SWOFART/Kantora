@@ -1,4 +1,5 @@
 import {
+  normalizeChainAddress,
   readDecimalBaseUnits,
   readHttpUrl,
   readIsoUtcTimestamp,
@@ -62,6 +63,7 @@ export interface ResearchRuntimeConfig {
 export interface PublishEligibleOffersOptions {
   ingestionStore: DurableIngestionStore;
   trustedSources?: TrustedSourceStore;
+  excludedWallets?: ReadonlySet<string>;
   x402Service: ResearchX402Service;
   recipientAccountId: string;
   paymentAsset: string;
@@ -206,7 +208,10 @@ export async function publishEligibleOffersForLiveEvents(
   options: PublishEligibleOffersOptions,
 ): Promise<{ publishedCount: number; activeOfferCount: number }> {
   const nowMs = (options.now ?? new Date()).getTime();
-  const events = await options.ingestionStore.listEvents({ dataSource: 'live' });
+  const events = (await options.ingestionStore.listEvents({ dataSource: 'live' })).filter(event =>
+    event.kind !== 'wallet_swap'
+      || options.excludedWallets?.has(normalizeChainAddress(event.evidence.walletAddress)) !== true,
+  );
   const correlations =
     options.trustedSources === undefined
       ? undefined

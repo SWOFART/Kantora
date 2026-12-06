@@ -5,6 +5,7 @@ import type { ServerResponse } from 'node:http';
 const buildDirectory = new URL('../../../web/dist/', import.meta.url);
 const publicFiles = new Map([
   ['/', 'index.html'],
+  ['/operator', 'admin.html'],
   ['/admin', 'admin.html'],
   ['/admin.html', 'admin.html'],
   ['/design-review.html', 'design-review.html'],

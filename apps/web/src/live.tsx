@@ -99,7 +99,7 @@ function App() {
         {href: '#/research', label: 'Signals', active: isResearch},
         {href: '#/agents/research.kantora.eth', label: 'Research identity', active: isAgents},
       ]}/>
-      <a className="workspace-link" href="/admin">Admin</a>
+      <a className="workspace-link" href="/operator">Operator</a>
     </div></header>
     <main className={mainClass} id="content" tabIndex={-1}>
       {photoPreview && showAtmosphere && <div className="photo-backdrop" aria-hidden="true">
@@ -113,14 +113,14 @@ function App() {
       <div className="content" key={route + '/' + (id ?? '')}>
         {PreviewLayout ? <Suspense fallback={<WaitProgress label="Loading layout…"/>}>
           <PreviewLayout activityHref="#/activity" sources={groupKeys.map(key => ({
-            id: key, title: groups[key].title, caption: groups[key].caption, href: '/admin#/sources/' + key,
+            id: key, title: groups[key].title, caption: groups[key].caption, href: '/operator#/sources/' + key,
           }))}/>
         </Suspense> : labHome ? <Suspense fallback={<WaitProgress label="Loading lab…"/>}><ComponentLab/></Suspense>
           : shaderHome ? <Suspense fallback={<WaitProgress label="Loading backgrounds…"/>}>
           <ShaderLab><AboutView/></ShaderLab>
         </Suspense>
           : missingGridPage ? <Suspense fallback={<WaitProgress label="Loading…"/>}><GridNotFound/></Suspense>
-          : archived ? <Empty>Source activity and decision logs are in the <a href="/admin">operator workspace</a>.</Empty>
+          : archived ? <Empty>Source activity and decision logs are in the <a href="/operator">operator workspace</a>.</Empty>
           : detail ? <TradeDetail id={encodeURIComponent(safeDecode(detail))}/>
           : isAbout ? <AboutView/>
           : isAgents ? <AgentsView initialEnsName={agentEnsName}/>

@@ -37,6 +37,7 @@ test('news serves headlines outside the trading asset filter and retains healthy
   assert.deepEqual(first, concurrent);
   assert.deepEqual(first.items.map(item => item.title), ['Bitcoin moves', 'Governance announcement']);
   assert.equal(first.items[0].url, articleUrl);
+  assert.deepEqual(first.feeds.map(feed => feed.url), feeds.map(feed => feed.url));
   assert.equal(count, 2);
   assert.deepEqual(await read(), first);
   assert.equal(count, 2);
