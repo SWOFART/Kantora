@@ -32,6 +32,9 @@ const SEPOLIA_USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
 const MAINNET_USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 const SEPOLIA_WETH = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
 const MAINNET_WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+const HEDERA_TESTNET_WHBAR = '0x0000000000000000000000000000000000003ad2';
+const HEDERA_MAINNET_WHBAR = '0x0000000000000000000000000000000000163b5a';
+const HEDERA_TESTNET_USDC = '0x0000000000000000000000000000000000068cda';
 
 function normalizeEvmNetwork(network: string): string {
   if (network === 'sepolia') return 'ethereum-sepolia';
@@ -68,7 +71,18 @@ export function matchesMarketAsset(asset: EventAssetRef, market: TradingMarket):
   }
 
   if (asset.address === undefined) {
-    return isUniswap && targetAddr === ZERO_EVM_ADDRESS && asset.symbol.toUpperCase() === 'ETH';
+    const sym = asset.symbol.toUpperCase();
+    if (isUniswap) {
+      return (targetAddr === ZERO_EVM_ADDRESS && sym === 'ETH')
+        || (targetAddr === SEPOLIA_USDC && sym === 'USDC');
+    }
+    if ((sym === 'HBAR' || sym === 'WHBAR') && (targetAddr === HEDERA_TESTNET_WHBAR || targetAddr === HEDERA_MAINNET_WHBAR)) {
+      return true;
+    }
+    if (sym === 'USDC' && targetAddr === HEDERA_TESTNET_USDC) {
+      return true;
+    }
+    return false;
   }
   return normalize(asset.address) === targetAddr;
 }
