@@ -52,9 +52,9 @@
       "allowedKeys": [
         "url"
       ],
-      "hcs14TopicId": "0.0.11754709",
+      "hcs14TopicId": "0.0.11755628",
       "hcs14SequenceNumber": "1",
-      "hcs14RegisteredUaid": "uaid:aid:kantora-research;uid=research.kantora.eth;registry=hedera-hcs14;proto=hcs-14;nativeId=hedera:testnet:0.0.11754703"
+      "hcs14RegisteredUaid": "uaid:aid:5f8FHHFD4zF673p6okGd5bXTkp9sjcLRR25TyauBSMMFLkb5jLKoB3GMQNtKmAdFLM;uid=research.kantora.eth;registry=hedera-hcs14;proto=rest;nativeId=https://kantora.kapustazh.dev/agents/research.kantora.eth"
     },
     {
       "subnameLabel": "trader",

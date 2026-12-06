@@ -49,6 +49,8 @@ Apply the reported changes in ENS Explorer with the owner wallet, or paste each 
 
 ## Publish and verify the Research identifier on Hedera Testnet
 
+Research published its canonical UAID to [Hedera Testnet topic 0.0.11755628, message 1](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11755628/messages/1). The message binds `research.kantora.eth` to account `0.0.11754703`.
+
 The UAID is derived from the [HCS-14 AID hashing rules](https://hol.org/docs/standards/hcs-14/#hash-generation), using the agent's REST profile URI as the native identifier. The Kantora registration message is a project-specific HCS payload carrying that UAID and the verified Hedera account binding. The initial rollout published descriptive IDs in [Hedera topic 0.0.11754709](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754709/messages?order=asc&limit=2). The registration spans two chunks beginning at sequence 1. The updated plan replaces the descriptive ENS values with canonical UAIDs. The directory associates a topic and sequence with the UAID recorded in its message.
 
 ```sh
