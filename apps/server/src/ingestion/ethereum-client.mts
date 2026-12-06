@@ -87,9 +87,13 @@ function toHexQuantity(blockNumber: bigint): string {
 
 export function createEthereumMainnetClient(options: {
   rpcUrl?: string;
+  trackedTokenAddresses?: readonly string[];
   fetchImpl?: typeof fetch;
 } = {}): EthereumWalletClient {
   const rpcUrl = readHttpUrl(options.rpcUrl ?? DEFAULT_ETHEREUM_MAINNET_RPC_URL, 'options.rpcUrl');
+  const trackedTokenAddresses = (
+    options.trackedTokenAddresses ?? DEFAULT_ETHEREUM_KNOWN_ASSETS.map((asset) => asset.address)
+  ).map((addr) => normalizeChainAddress(readWalletOrTokenAddress(addr, 'trackedTokenAddresses')));
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   let nextRpcId = 1;
 
@@ -156,6 +160,7 @@ export function createEthereumMainnetClient(options: {
       const [outgoingLogs, incomingLogs] = await Promise.all([
         rpcCall<RawRpcLog[]>('eth_getLogs', [
           {
+            ...(trackedTokenAddresses.length > 0 ? { address: trackedTokenAddresses } : {}),
             fromBlock: fromHex,
             toBlock: toHex,
             topics: [ERC20_TRANSFER_TOPIC, topicAddress],
@@ -163,6 +168,7 @@ export function createEthereumMainnetClient(options: {
         ]),
         rpcCall<RawRpcLog[]>('eth_getLogs', [
           {
+            ...(trackedTokenAddresses.length > 0 ? { address: trackedTokenAddresses } : {}),
             fromBlock: fromHex,
             toBlock: toHex,
             topics: [ERC20_TRANSFER_TOPIC, null, topicAddress],
@@ -282,6 +288,7 @@ export async function pollEthereumWalletSource(options: {
   explorerTxBaseUrl?: string;
   initialLookbackBlocks?: bigint;
   maxBlockSpan?: bigint;
+  maxTransactionsPerCycle?: number;
   observedAt?: string;
 }): Promise<SourcePollOutcome> {
   const nowIso =
@@ -294,6 +301,7 @@ export async function pollEthereumWalletSource(options: {
     const finalizedBlock = await options.ethereumClient.getFinalizedBlockNumber();
     const initialLookback = options.initialLookbackBlocks ?? 50n;
     const maxBlockSpan = options.maxBlockSpan ?? 500n;
+    const maxTx = options.maxTransactionsPerCycle ?? 10;
 
     const fromBlock =
       previousCursor !== null && /^\d+$/.test(previousCursor)
@@ -322,9 +330,10 @@ export async function pollEthereumWalletSource(options: {
       fromBlock,
       toBlock,
     );
+    const boundedHashes = maxTx > 0 && txHashes.length > maxTx ? txHashes.slice(-maxTx) : txHashes;
 
     const events: KantoraEvent[] = [];
-    for (const txHash of txHashes) {
+    for (const txHash of boundedHashes) {
       const receipt = await options.ethereumClient.fetchFinalizedTransactionReceipt(txHash);
       if (receipt === null) {
         continue;
