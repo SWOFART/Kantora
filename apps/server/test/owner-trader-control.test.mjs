@@ -159,6 +159,7 @@ test('owner trader control routes, upgraded /llms.txt, and X-attached manual not
     stagingUrl: 'https://kantora.kapustazh.dev',
     trustedSources,
     ingestionStore,
+    resolveOwner: ownerSessions.resolve,
     sourceRoutes: createResearchHttpHandler({
       ingestionStore,
       trustedSources,
@@ -166,6 +167,7 @@ test('owner trader control routes, upgraded /llms.txt, and X-attached manual not
       ownerSessions,
       resolveAuthContext: ownerSessions.resolve,
       getOwnerTraderStatus,
+      updateOwnerLoopSchedule: (name, schedule) => worker.updateLoopSchedule(name, schedule),
       setOwnerTraderPaused: async (nextPaused) => {
         worker.setPaused(nextPaused);
         await treasuryStore.setAllPaused(nextPaused);
@@ -236,6 +238,23 @@ test('owner trader control routes, upgraded /llms.txt, and X-attached manual not
 
     // 2. Owner sign-in + pause/resume + limits update + invariant validation
     const ownerHeaders = await signInAdmin(baseUrl, 'test-owner-password');
+    const startsAt = '2026-12-07T08:30:00.000Z';
+    const editSchedule = (headers, intervalMs) => globalThis.fetch(`${baseUrl}/api/owner/loops`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', 'x-kantora-admin': '1', ...headers },
+      body: JSON.stringify({ name: 'trader', intervalMs, startsAt }),
+    });
+    assert.equal((await editSchedule({}, 45_000)).status, 403);
+    assert.equal((await editSchedule(ownerHeaders, 0)).status, 400);
+    const scheduleRes = await editSchedule(ownerHeaders, 45_000);
+    assert.equal(scheduleRes.status, 200);
+    assert.deepEqual(await scheduleRes.json(), { name: 'trader', schedule: { intervalMs: 45_000, startsAt, nextRunAt: null } });
+    const ownerHealth = await (await globalThis.fetch(`${baseUrl}/api/health`, { headers: ownerHeaders })).json();
+    assert.equal(ownerHealth.worker.loops.trader.intervalMs, 45_000);
+    assert.equal(ownerHealth.worker.loops.research.intervalMs, 60_000);
+    const guestHealth = await (await globalThis.fetch(`${baseUrl}/api/health`)).json();
+    assert.equal(guestHealth.worker.loops, undefined);
+
     const ownerStatusRes = await globalThis.fetch(`${baseUrl}/api/owner/trader`, {
       headers: { cookie: ownerHeaders.cookie },
     });

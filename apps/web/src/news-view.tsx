@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { useAPI } from './api'
 import { WaitProgress } from './progress'
-import { Empty } from './ui-primitives'
+import { Empty, Expandable, Fields } from './ui-primitives'
 import { date } from './watch-data'
 
 const filters = {all: 'All', markets: 'Market news', protocols: 'Protocol updates'} as const
@@ -30,6 +30,11 @@ export function NewsView() {
   const delayed = [...feeds.values()].filter(feed => feed.status !== 'current')
 
   return <section className="news-feed stack" aria-label="Latest news">
+    <Expandable title="Headline feed status">
+      <Fields items={news.data.feeds.map(feed => [feed.label,
+        feed.status === 'current' ? 'Receiving headlines' : feed.status === 'stale' ? 'Updates delayed' : 'Unavailable',
+      ])}/>
+    </Expandable>
     <div className="news-filters" role="group" aria-label="Filter news">
       {(Object.keys(filters) as Filter[]).map(key => (
         <button key={key} type="button" className="plain-button" aria-pressed={key === filter} onClick={() => {

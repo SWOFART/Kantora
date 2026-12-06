@@ -585,6 +585,7 @@ test('manual import HTTP auth, unverified note preservation, correlated HTTP /ev
 
   const ownerSessions = createOwnerSessions(ADMIN_PASSWORD);
   const server = createKantoraHttpServer({
+    resolveOwner: ownerSessions.resolve,
     ingestionStore,
     trustedSources,
     sourceRoutes: createResearchHttpHandler({
@@ -647,8 +648,9 @@ test('manual import HTTP auth, unverified note preservation, correlated HTTP /ev
   );
 
   // Verified correlation appears bidirectionally on both matched events; different asset has no link.
-  const listRes = await (await globalThis.fetch(`${baseUrl}/events`)).json();
+  const listRes = await (await globalThis.fetch(`${baseUrl}/events`, { headers: ownerHeaders })).json();
   const ethPostRead = listRes.events.find((e) => e.id === xPostEth.id);
+  assert.equal(ethPostRead.postUrl, xPostEth.evidence.permalink);
   const ethSwapRead = listRes.events.find((e) => e.id === ethSwapEvent.id);
   const hbarSwapRead = listRes.events.find((e) => e.id === hbarSwapEvent.id);
   const manualRead = listRes.events.find((e) => e.id === manualBody.event.id);
@@ -796,7 +798,7 @@ test('manual import HTTP auth, unverified note preservation, correlated HTTP /ev
   );
 
   const detailAfterAmbiguous = await (
-    await globalThis.fetch(`${baseUrl}/events/${encodeURIComponent(ethSwapEvent.id)}`)
+    await globalThis.fetch(`${baseUrl}/events/${encodeURIComponent(ethSwapEvent.id)}`, { headers: ownerHeaders })
   ).json();
   assert.equal(
     detailAfterAmbiguous.event.linkedEvidence[0].correlationStatus,

@@ -8,6 +8,7 @@ import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-man
 import { TRADER_API_VERSION } from '../../../packages/contracts/src/event-decision-reads.mts';
 import { UNISWAP_V4_DEPLOYMENTS } from './evm/uniswap-v4-gateway.mts';
 import { checkDatabaseHealth } from './db/pool.mts';
+import type { OwnerSessions } from './http/owner-auth.mts';
 import { writeWebAsset } from './http/web.mts';
 import type { AgentDirectory } from './identity/agent-directory.mts';
 import type { DurableIngestionStore } from './ingestion/event-store.mts';
@@ -20,7 +21,7 @@ import {
 import type { PublishedDecisionReader } from './persistence/postgres-trader-store.mts';
 import {
   correlateEventsWithAttribution,
-  toPublicEventRead,
+  toEventRead,
 } from './research/evidence-correlation.mts';
 import type { KantoraWorker, WorkerSnapshot } from './worker.mts';
 
@@ -62,6 +63,7 @@ export interface HttpServerOptions {
   decisions?: PublishedDecisionReader;
   readNews?: ReturnType<typeof createNewsReader>;
   sourceRoutes?: (request: Request) => Promise<Response>;
+  resolveOwner?: OwnerSessions['resolve'];
   sourceStaleThresholdMs?: number;
   xPollingEnabled?: boolean;
   nowMs?: () => number;
@@ -94,6 +96,8 @@ const sourcePaths = new Set([
   '/owner/trader',
   '/owner/trader/pause',
   '/owner/trader/limits',
+  '/owner/loops',
+  '/owner/research',
   '/sources',
   '/sources/links',
   '/sources/x',
@@ -298,19 +302,13 @@ export function buildLlmsTxt(options: Pick<HttpServerOptions, 'manifest' | 'stag
         ]),
     '- Signal Serialization: `kantora.signal.v1` (canonical JSON signed with Ed25519)',
     '',
-    '## Free Discovery & Read-Only Intelligence Endpoints',
-    `- GET ${baseUrl}/health — service, database, worker, active venues, and ingestion source freshness status`,
+    '## Public Discovery and Settlement Proof',
+    `- GET ${baseUrl}/health — service, database, worker, active venues, and aggregate ingestion health`,
     `- GET ${baseUrl}/manifest — public Hedera network, tokens, SaucerSwap contracts, and provisioned agent accounts`,
     `- GET ${baseUrl}/agents — discoverable ENSv2 (Sepolia) and HCS-14 agent identities`,
     `- GET ${baseUrl}/agents/{ensName} — resolve a single agent by ENS name (explicit 404 missing / 410 expired outcomes)`,
-    `- GET ${baseUrl}/sources — watched whale wallets (Ethereum Mainnet & Hedera), X profiles, and official news feeds`,
-    `- GET ${baseUrl}/sources/links — wallet-to-X attribution links with verification status and provenance`,
-    `- GET ${baseUrl}/sources/health — per-source freshness, cursors, and recent fetch errors`,
-    `- GET ${baseUrl}/events — live ingested official announcements, X posts, and confirmed whale wallet swaps`,
-    `- GET ${baseUrl}/events/{id} — single live event with primary source proof and linked evidence`,
-    `- GET ${baseUrl}/decisions — published trading decisions (` + '`EXECUTE`' + ` & economic ` + '`SKIP`' + `)`,
-    `- GET ${baseUrl}/decisions/{id} — full decision audit trail (quotes, x402 payment, Treasury check, swap receipt, HCS attestation)`,
-    `- GET ${baseUrl}/news — Market news and Protocol updates RSS headlines`,
+    `- GET ${baseUrl}/decisions — confirmed swaps`,
+    `- GET ${baseUrl}/decisions/{id} — decision summary, public settlement receipt and HCS attestation`,
     `- GET ${baseUrl}/research/offers — active x402 signal offers (asset, topic, price, paymentAsset, network, recipient, expiresAt)`,
     `- GET ${baseUrl}/research/offers/{offerId} — details for a single signal offer`,
     `- GET ${baseUrl}/research/keys — active and historical rotated Ed25519 verification keys`,
@@ -320,15 +318,15 @@ export function buildLlmsTxt(options: Pick<HttpServerOptions, 'manifest' | 'stag
     `- Endpoint: POST ${baseUrl}/research/signals`,
     '- Protocol: x402 v2 (`@x402/hedera` `exact` scheme settled via `https://x402.org/facilitator`)',
     '- Step 1: Call `GET /research/offers` to inspect available offers, price, asset, network, recipient, and expiry before paying.',
-    '- Step 2: Send `POST /research/signals` with `Content-Type: application/json`, an `Idempotency-Key` header, and JSON body `{"offerId":"<offerId>","buyer":"0.0.<account>","publicationPermission":true}`.',
+    '- Step 2: Send `POST /research/signals` with `Content-Type: application/json`, an `Idempotency-Key` header, and JSON body `{"offerId":"<offerId>","buyer":"0.0.<account>","publicationPermission":false}`.',
     '- Step 3: Receive HTTP `402` with a base64 `PAYMENT-REQUIRED` header advertising `scheme: "exact"`, `network`, `asset`, `amount`, `payTo`, and `extra.feePayer`.',
     '- Step 4: Sign a Hedera `TransferTransaction` using `@x402/hedera` and retry `POST /research/signals` with the same `Idempotency-Key` and `PAYMENT-SIGNATURE` header.',
     '- Step 5: Receive HTTP `200` with `PAYMENT-RESPONSE` settlement header, Ed25519-signed `signal` (`kantora.signal.v1`), `receipt`, and `verificationKey`.',
     '- Safety guarantees: repeat requests by the same buyer with the same `Idempotency-Key` replay the purchased signal with zero extra charge; invalid or expired offers return `400`/`404`/`410` before settlement; verify signatures offline using `GET /research/keys`.',
     '',
     '## Access Boundary',
-    '- Public read-only endpoints (`/health`, `/manifest`, `/agents`, `/sources`, `/events`, `/decisions`, `/news`, `/research/offers`, `/research/keys`) and x402 checkout (`POST /research/signals`) require no admin session.',
-    '- Mutations (`POST /sources/*`, `PATCH/DELETE /sources/{id}`, `POST /sources/import`, Direct-X purchase policies, `GET/POST /owner/trader*`, `POST /treasury/top-ups`) require an authenticated owner session.',
+    '- Public read-only endpoints (`/health`, `/manifest`, `/agents`, `/decisions`, `/research/offers`, `/research/keys`) and x402 checkout (`POST /research/signals`) require no admin session.',
+    '- Source configuration and health, ingested events, news, purchase history, and full Trader decision history require an authenticated owner session.',
     '',
   ].join('\n');
 }
@@ -368,6 +366,15 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
       return;
     }
 
+    const isOwner = req.headers.cookie !== undefined && options.resolveOwner !== undefined
+      && options.resolveOwner(new Request('http://localhost', { headers: { cookie: req.headers.cookie } })).role === 'owner';
+    const privateRead = pathname === '/news' || pathname === '/sources/health'
+      || pathname === '/events' || pathname.startsWith('/events/');
+    if (privateRead && !isOwner) {
+      writeRead(res, method, 403, { error: 'owner_required' });
+      return;
+    }
+
     if (pathname === '/llms.txt') {
       res.writeHead(200, {
         'content-type': 'text/markdown; charset=utf-8',
@@ -385,6 +392,10 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
         res.writeHead(statusCode, { 'content-type': 'application/json; charset=utf-8' });
         res.end();
         return;
+      }
+      if (!isOwner) {
+        delete payload.worker.loops;
+        if (payload.ingestion !== undefined) payload.ingestion = { ...payload.ingestion, sources: [] };
       }
       writeJson(res, statusCode, payload);
       return;
@@ -478,13 +489,14 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
       ]);
       const correlations = correlateEventsWithAttribution({ events, links });
       writeRead(res, method, 200, {
-        events: events.map((event) => toPublicEventRead(event, correlations.get(event.id))),
+        events: events.map((event) => toEventRead(event, correlations.get(event.id))),
       });
       return;
     }
 
     if (pathname === '/decisions' && options.decisions !== undefined) {
-      writeRead(res, method, 200, { decisions: await options.decisions.listPublished() });
+      const decisions = await options.decisions.listPublished();
+      writeRead(res, method, 200, { decisions: isOwner ? decisions : decisions.filter(decision => decision.status === 'CONFIRMED') });
       return;
     }
 
@@ -506,15 +518,27 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
             ]);
             linked = correlateEventsWithAttribution({ events, links }).get(event.id);
           }
-          writeRead(res, method, 200, { event: toPublicEventRead(event, linked) });
+          writeRead(res, method, 200, { event: toEventRead(event, linked) });
           return;
         }
       }
       if (detail[1] === 'decisions' && options.decisions !== undefined) {
         const decision = await options.decisions.getPublished(id);
-        if (decision !== undefined) {
+        if (decision !== undefined && (isOwner || decision.status === 'CONFIRMED')) {
           const evidence = await options.decisions.getEvidence?.(id);
-          writeRead(res, method, 200, { decision, ...(evidence === undefined ? {} : { evidence }) });
+          const publicEvidence = evidence === undefined ? undefined : {
+            assessment: {
+              sourceKind: evidence.sourceKind,
+              initialReason: evidence.baseline.reason,
+              paidResearch: evidence.paidResearch,
+              costCheckPassed: evidence.costCheckPassed,
+              budgetStatus: evidence.budgetStatus,
+            },
+            ...(evidence.swapReceipt === undefined ? {} : { swapReceipt: evidence.swapReceipt }),
+            ...(evidence.hcs === undefined ? {} : { hcs: evidence.hcs }),
+          };
+          const visibleEvidence = isOwner ? evidence : publicEvidence;
+          writeRead(res, method, 200, { decision, ...(visibleEvidence === undefined ? {} : { evidence: visibleEvidence }) });
           return;
         }
       }

@@ -22,10 +22,13 @@ This document provides Person B's handoff material for the TypeScript frontend (
 | Method & path | Auth | Purpose |
 | --- | --- | --- |
 | `GET /llms.txt` | Public read-only | Machine-readable Markdown API & x402 discovery guide for external AI agents |
-| `GET /sources` | Public read-only | List trusted sources (`?dataSource=live\|fixture`) |
-| `GET /sources/links` | Public read-only | List wallet-to-X attribution links with provenance |
-| `GET /sources/health` | Public read-only | Inspect source cursors, freshness, and degraded feeds |
+| `GET /sources` | Owner only | List trusted sources (`?dataSource=live\|fixture`) |
+| `GET /sources/links` | Owner only | List wallet-to-X attribution links with provenance |
+| `GET /sources/health` | Owner only | Inspect source cursors, freshness, and degraded feeds |
 | `POST /sources/x`, `/sources/wallet`, `/sources/feed`, `/sources/links` | Owner only | Add independent sources or link attribution (`403` for public callers) |
+| `GET /events`, `GET /events/:id`, `GET /news` | Owner only | Inspect ingested source evidence or read market and protocol headlines |
+| `GET /decisions`, `GET /decisions/:id` | Public or owner | Public settlement receipts and attestations. Owners can also inspect skipped and pending decisions and their checks. |
+| `GET /owner/research` | Owner only | Recent fulfilled Research purchases and their receipts |
 | `GET /research/offers`, `GET /research/offers/:offerId` | Public read-only | Inspect posted x402 signal offers (`503 RESEARCH_X402_UNAVAILABLE` until Rhizo/x402 is enabled) |
 | `POST /research/signals` | Buyer + x402 | Returns `402` challenge (with `PAYMENT-REQUIRED` for x402 v2), `200` signed signal + receipt (`PAYMENT-RESPONSE`), `403 BUYER_MISMATCH`, `409 PAYLOAD_MISMATCH`, or `503 RESEARCH_X402_UNAVAILABLE` |
 | `GET /research/keys`, `GET /research/keys/:keyId` | Public read-only | Fetch active and historical rotated Ed25519 verification keys (`503 RESEARCH_KEYS_UNAVAILABLE` if unconfigured) |
@@ -46,30 +49,22 @@ BASE_URL="https://kantora.kapustazh.dev"
 # 0. Run the automated read-only staging walkthrough
 node scripts/verify-staging-walkthrough.mjs "$BASE_URL"
 
-# 1. Inspect discovery docs, public health, deployment manifest, trusted sources, attribution links, and feed health
+# 1. Inspect discovery docs, public health, deployment manifest, and settlement proof
 curl -fsS "$BASE_URL/llms.txt"
 curl -fsS "$BASE_URL/agents/research.kantora.eth"
 curl -fsS "$BASE_URL/health"
 curl -fsS "$BASE_URL/manifest"
-curl -fsS "$BASE_URL/sources"
-curl -fsS "$BASE_URL/sources/links"
-curl -fsS "$BASE_URL/sources/health"
+curl -fsS "$BASE_URL/decisions"
 
 # 2. Confirm public readers cannot mutate sources (expects HTTP 403)
 curl -i -sS -X POST "$BASE_URL/sources/wallet" \
   -H "content-type: application/json" \
   -d '{"dataSource":"live","network":"hedera-testnet","address":"0.0.900099"}'
 
-# 3. Read live events, Research offers, and Ed25519 verification key ring
-curl -fsS "$BASE_URL/events"
+# 3. Read Research offer metadata and the Ed25519 verification key ring
 curl -fsS "$BASE_URL/research/offers"
 curl -fsS "$BASE_URL/research/keys"
 ```
-
-### Live event examples
-
-- [Verified wallet swap](https://kantora.kapustazh.dev/events/evt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0) with `confirmed_wallet_swap`.
-- [Ordinary transfer](https://kantora.kapustazh.dev/events/evt%3Ahedera%3Alive%3A0.0.11749713-1796515933-416578255%3A0) with `ordinary_transfer`. The unverified example in the shared event fixtures is labeled `dataSource: "fixture"`.
 
 ## Independent signed-signal verification
 
@@ -82,8 +77,8 @@ node scripts/verify-signal.mjs --fixture
 # Confirm the tampered copy fails with INVALID_SIGNATURE (exits 2)
 node scripts/verify-signal.mjs --tampered
 
-# Verify the archived live signal at its recorded issuance time
-curl -fsS "$BASE_URL/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0" | jq -e '.evidence.signal' > signal.json
+# Extract the signed signal from a saved successful x402 response
+jq -e '.signal' purchase.json > signal.json
 node scripts/verify-signal.mjs --signal ./signal.json --keys "$BASE_URL/research/keys" \
   --now "$(jq -r '.payload.issuedAt' signal.json)"
 ```

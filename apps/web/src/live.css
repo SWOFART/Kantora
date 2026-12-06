@@ -323,17 +323,6 @@ details[open] summary > svg { transform: rotate(180deg); }
 .admin-login .solid-button { min-height: 44px; }
 .admin-login [data-slot=empty] { padding: 9px 12px; border-radius: 0; }
 
-.admin-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  margin-bottom: 32px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
-}
-.admin-toolbar .primary-nav { margin: 0; gap: clamp(10px, 3vw, 28px); }
 .frame.about-home { min-height: calc(100svh - 73px); }
 .about-intro { max-width: 930px; }
 .about-home .about-intro > h1 {
@@ -427,9 +416,10 @@ details[open] summary > svg { transform: rotate(180deg); }
 .news-byline strong { font-size: 13px; font-weight: 650; }
 .news-title { font-size: 16px; line-height: 1.4; font-weight: 590; overflow-wrap: anywhere; }
 .news-feed > button { justify-self: start; }
-.research-offers { gap: 18px; }
-.offer-card { background: var(--section-surface); padding: 20px; border: 1px solid var(--line); display: grid; gap: 13px; }
+.research-offers { gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.offer-card { background: var(--section-surface); padding: 20px; border: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; }
 .offer-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.offer-heading > div { min-width: 0; }
 .offer-heading p { color: var(--muted); margin: 0 0 4px; font-size: 13px; }
 .offer-heading h2 { overflow-wrap: anywhere; }
 .offer-heading > strong { flex-shrink: 0; }
@@ -502,28 +492,22 @@ details[open] summary > svg { transform: rotate(180deg); }
   color: var(--muted);
   font-size: 13px;
 }
-.admin-control-bar {
+.buyer-intro { max-width: 67ch; display: grid; gap: 14px; padding-block-end: 10px; }
+.buyer-intro p, .detail-section > p { margin: 0; color: var(--muted); line-height: 1.55; }
+.detail-section { display: grid; gap: 12px; }
+.operator-section { margin-block-start: 14px; }
+.operator-section > h2 { margin: 0; }
+.operator-line {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
-  padding: 16px 18px;
 }
-.admin-control-meta {
-  display: grid;
-  gap: 3px;
+.source-setup-bar > strong { min-width: 0; }
+[data-experiment=grid] .public-workspace > h1 { font-size: clamp(2.1rem, 5vw, 3.5rem); margin-block-end: 22px; letter-spacing: -.04em; }
+@media (max-width: 520px) {
+  .admin-main .activity-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .admin-main .activity-row time { justify-self: start; }
+  .offer-heading { flex-wrap: wrap; }
 }
-.admin-budget-card {
-  display: grid;
-  gap: 10px;
-}
-.admin-budget-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 0 18px 16px;
-}
-

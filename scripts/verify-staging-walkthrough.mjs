@@ -105,14 +105,10 @@ await runCheck(`GET /agents/expired.${rootDomain} (explicit 410 expired)`, async
   return { status: res.json.status, expiredAt: res.json.expiredAt };
 });
 
-await runCheck('GET /sources & /sources/health', async () => {
-  const [sources, health] = await Promise.all([getJson('/sources'), getJson('/sources/health')]);
-  assert.equal(sources.status, 200);
-  assert.equal(health.status, 200);
-  return {
-    sourcesCount: sources.json?.sources?.length ?? 0,
-    healthSummary: health.json?.summary,
-  };
+await runCheck('Owner-only data returns 403', async () => {
+  const paths = ['/sources', '/sources/links', '/sources/health', '/events', '/news', '/owner/research'];
+  await Promise.all(paths.map(async (path) => assert.equal((await getJson(path)).status, 403, path)));
+  return { paths };
 });
 
 await runCheck('POST /sources/wallet unauthenticated (explicit 403)', async () => {
@@ -126,28 +122,21 @@ await runCheck('POST /sources/wallet unauthenticated (explicit 403)', async () =
   return { status: res.status };
 });
 
-await runCheck('GET /events & GET /decisions', async () => {
-  const [events, decisions] = await Promise.all([getJson('/events'), getJson('/decisions')]);
-  assert.equal(events.status, 200);
+await runCheck('GET /decisions (public settlement proof)', async () => {
+  const decisions = await getJson('/decisions');
   assert.equal(decisions.status, 200);
-  assert.equal(events.headers.get('x-kantora-trader-version'), TRADER_API_VERSION);
   assert.equal(decisions.headers.get('x-kantora-trader-version'), TRADER_API_VERSION);
-  assert.ok(Array.isArray(events.json?.events), 'Expected an event list');
   assert.ok(Array.isArray(decisions.json?.decisions), 'Expected a decision list');
+  assert.ok(decisions.json.decisions.every((decision) => decision.status === 'CONFIRMED'));
   const firstDecision = decisions.json.decisions[0];
   if (firstDecision !== undefined) {
-    assert.ok(typeof firstDecision.id === 'string' && firstDecision.id.length > 0);
     const detail = await getJson(`/decisions/${encodeURIComponent(firstDecision.id)}`);
     assert.equal(detail.status, 200);
-    assert.equal(detail.headers.get('x-kantora-trader-version'), TRADER_API_VERSION);
     assert.equal(detail.json?.decision?.id, firstDecision.id);
-    assert.equal(detail.json?.decision?.eventId, firstDecision.eventId);
-    assert.equal(detail.json?.decision?.dataSource, 'live');
+    assert.equal(detail.json?.evidence?.signal, undefined);
+    assert.equal(detail.json?.evidence?.source, undefined);
   }
-  return {
-    eventsCount: events.json?.events?.length ?? 0,
-    decisionsCount: decisions.json?.decisions?.length ?? 0,
-  };
+  return { confirmedSwaps: decisions.json.decisions.length };
 });
 
 await runCheck('GET /research/keys & GET /research/offers', async () => {

@@ -134,7 +134,7 @@ export function SourceSetup({
               X handle
               <input
                 name="handle"
-                placeholder="@account"
+                placeholder="Account handle"
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
@@ -147,7 +147,7 @@ export function SourceSetup({
                 name="xUserId"
                 inputMode="numeric"
                 pattern="[1-9][0-9]{0,24}"
-                placeholder={xAutoResolve ? 'Optional — resolved from @handle' : '123456789'}
+                placeholder={xAutoResolve ? 'Resolved from the handle' : '123456789'}
                 required={!xAutoResolve}
               />
             </label>

@@ -12,6 +12,8 @@ const publicFiles = new Map([
   ['/favicon.ico', 'favicon.ico'],
   ['/kantora-logo.png', 'kantora-logo.png'],
   ['/brands/hedera.png', 'brands/hedera.png'],
+  ['/brands/ethereum.png', 'brands/ethereum.png'],
+  ['/brands/usdc.png', 'brands/usdc.png'],
   ['/brands/uniswap.svg', 'brands/uniswap.svg'],
   ['/brands/ens.svg', 'brands/ens.svg'],
   ['/kantora-watch-coast.webp', 'kantora-watch-coast.webp'],

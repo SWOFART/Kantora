@@ -74,7 +74,6 @@ function AgentPayment({preferences}: {preferences: NonNullable<AgentIdentity['pa
   return <>
     <div><dt>x402 price</dt><dd>{preferences.priceBaseUnits} base units ({preferences.asset})</dd></div>
     {preferences.recipientAccountId && <div><dt>Payment recipient</dt><dd>{preferences.recipientAccountId}</dd></div>}
-    <div><dt>Research</dt><dd><a href="#/research">Browse paid signals</a></dd></div>
   </>
 }
 
@@ -267,107 +266,40 @@ export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
     }
   }, [])
 
-  const normalizedInitial = initialEnsName?.trim().toLowerCase()
+  const research = directory?.agents.find(agent => agent.role === 'research')
+  const name = research?.ensName ?? 'research.kantora.eth'
+  const verification = verifications[name]
+  const requestedResearch = !initialEnsName || initialEnsName === name
 
   useEffect(() => {
-    if (!normalizedInitial) return
+    if (!research || !requestedResearch) return
     const controller = new AbortController()
-    void verifyOnChain(normalizedInitial, controller.signal)
-    return () => {
-      controller.abort()
-    }
-  }, [normalizedInitial, verifyOnChain])
+    void verifyOnChain(name, controller.signal)
+    return () => { controller.abort() }
+  }, [name, research, requestedResearch, verifyOnChain])
 
-  const externalLookup = normalizedInitial && directory && !directory.agents.some((a) => a.ensName.toLowerCase() === normalizedInitial)
-    ? verifications[normalizedInitial]
-    : undefined
+  if (dirLoading) return <WaitProgress label="Loading Research identity…"/>
+  if (dirError) return <Empty error>{dirError}</Empty>
+  if (!requestedResearch) return <Empty>Trader and Treasury profiles are in the <a href="/admin">operator workspace</a>.</Empty>
+  if (!research) return <Empty>Research identity is unavailable.</Empty>
 
-  return (
-    <div className="stack">
-      <section className="source-setup" aria-label="Agent coordination and on-chain enforcement">
-        <div className="setup-panel agent-search-panel">
-          <strong>Agent Coordination &amp; On-Chain Enforcement</strong>
-          <p className="policy-muted">
-            <strong>research.kantora.eth</strong> sells Ed25519-signed signals over x402 on Hedera Testnet
-            {' → '}
-            <strong>trader.kantora.eth</strong> compares Uniswap v4 and SaucerSwap V2 quotes and executes bounded trades
-            {' → '}
-            <strong>treasury.kantora.eth</strong> enforces PostgreSQL budgets, pause state, and on-chain EIP-191 swap permits via{' '}
-            <a
-              className="external"
-              href="https://sepolia.etherscan.io/address/0x6E7Cbc10a097f05F10FD63b4B618Dd2e852Ec080"
-              target="_blank"
-              rel="noreferrer"
-            >
-              KantoraTreasuryGateHook (0x6E7C…c080)
-              <ArrowUpRight size={14} />
-            </a>.
-          </p>
-          <div className="offer-actions">
-            <a className="external" href="/llms.txt">
-              Machine-readable /llms.txt
-              <ArrowUpRight size={14} />
-            </a>
-            <a className="external" href="#/activity">
-              Trader decisions
-              <ArrowUpRight size={14} />
-            </a>
-          </div>
-        </div>
-      </section>
-
-      {externalLookup && (
-        <section className="source-setup" aria-label="Resolved ENS agent">
-          <div className="setup-panel agent-search-panel">
-            <strong>{normalizedInitial}</strong>
-            {externalLookup.loading && <WaitProgress label="Querying Sepolia ENSv2…" />}
-            {externalLookup.error && <Empty error>{externalLookup.error}</Empty>}
-            {externalLookup.outcome && (
-              <>
-                {externalLookup.outcome.status === 'resolved' && <AgentIdentityFields agent={externalLookup.outcome} />}
-                <OnchainVerificationResult outcome={externalLookup.outcome} />
-              </>
-            )}
-          </div>
-        </section>
-      )}
-
-      {dirLoading ? (
-        <WaitProgress label="Loading agent directory…" />
-      ) : dirError ? (
-        <Empty error>{dirError}</Empty>
-      ) : directory ? (
-        <div className="stack">
-          {directory.agents.map((agent) => {
-            const key = agent.ensName.toLowerCase()
-            const state = verifications[key]
-            const isSelected = normalizedInitial === key
-            return (
-              <Expandable key={agent.ensName} title={`${agent.ensName} · ${agent.role}`} defaultOpen={isSelected}>
-                <AgentIdentityFields agent={agent} />
-                <div className="admin-budget-actions">
-                  <button
-                    type="button"
-                    className="plain-button"
-                    disabled={state?.loading}
-                    onClick={() => { void verifyOnChain(agent.ensName) }}
-                  >
-                    <ShieldCheck size={15} aria-hidden="true" />
-                    {state?.loading
-                      ? 'Verifying on Sepolia…'
-                      : state?.outcome?.status === 'resolved'
-                        ? 'Re-verify ENSv2 on-chain'
-                        : 'Verify ENSv2 on-chain'}
-                  </button>
-                </div>
-                {state?.loading && <WaitProgress label="Querying Sepolia ENSv2…" />}
-                {state?.error && <Empty error>{state.error}</Empty>}
-                {state?.outcome && <OnchainVerificationResult outcome={state.outcome} />}
-              </Expandable>
-            )
-          })}
-        </div>
-      ) : null}
-    </div>
-  )
+  return <div className="stack">
+    <section className="detail-section" aria-label="Kantora Research">
+      <h2>{name}</h2>
+      <p>Find Kantora’s paid signal offers and the public keys used to verify what your agent receives.</p>
+      <div className="offer-actions">
+        <a className="solid-button" href="#/research">Browse paid signals<ArrowUpRight size={15} aria-hidden="true"/></a>
+        <a className="external" href="/api/research/keys">Verification keys<ArrowUpRight size={14} aria-hidden="true"/></a>
+      </div>
+    </section>
+    <Expandable title="Research account and ENS records" defaultOpen>
+      <AgentIdentityFields agent={verification?.outcome?.status === 'resolved' ? verification.outcome : research}/>
+      {verification?.loading && <WaitProgress label="Querying Sepolia ENSv2…"/>}
+      {verification?.error && <Empty error>{verification.error}</Empty>}
+      {verification?.outcome && <OnchainVerificationResult outcome={verification.outcome}/>}
+      <button type="button" className="plain-button" disabled={verification?.loading} onClick={() => { void verifyOnChain(name) }}>
+        <ShieldCheck size={15} aria-hidden="true"/>Verify on Sepolia
+      </button>
+    </Expandable>
+  </div>
 }

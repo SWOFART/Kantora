@@ -30,6 +30,7 @@ export interface EventRead {
   sourceId: string;
   observedAt: string;
   evidenceUrl: string;
+  postUrl?: string;
   eligibleForDecision?: boolean;
   kind?: 'official_announcement' | 'wallet_swap' | 'wallet_transfer' | 'unsupported_claim';
   validationOutcome?: EventValidationOutcome;
@@ -85,6 +86,9 @@ export interface DecisionEvidence {
   };
   finalQuotes?: DecisionQuoteSet;
   budgetStatus: 'UNASSESSED' | 'CHECKED' | 'RESERVED' | 'REJECTED';
+  sourceKind?: EventRead['kind'];
+  paidResearch?: boolean;
+  costCheckPassed?: boolean;
   publicationPermission: boolean;
   signal?: SignedResearchSignal;
   researchPayment?: X402PaymentReceipt;
@@ -106,9 +110,12 @@ export interface CandidateDecisionRead extends DecisionIdentity {
   status: 'CANDIDATE';
 }
 
+export type SettlementSummary = Pick<NonNullable<DecisionEvidence['swapReceipt']>,
+  'transactionId' | 'settledAt' | 'venue' | 'network'>;
+
 type PublishedTradeDecision = DecisionIdentity & { ruleVersion: string } & (
   | { status: 'SKIPPED'; action: 'SKIP'; reason: { code: string } }
-  | { status: 'CONFIRMED'; action: 'EXECUTE' | 'RESIZE' }
+  | { status: 'CONFIRMED'; action: 'EXECUTE' | 'RESIZE'; settlement?: SettlementSummary }
 );
 
 export type DecisionRead =
@@ -129,4 +136,13 @@ export interface DecisionListResponse {
 export interface DecisionDetailResponse {
   decision: DecisionRead;
   evidence?: DecisionEvidence;
+}
+
+export interface PublicDecisionDetailResponse {
+  decision: DecisionRead;
+  evidence?: Pick<DecisionEvidence, 'swapReceipt' | 'hcs'> & {
+    assessment?: Pick<DecisionEvidence, 'sourceKind' | 'paidResearch' | 'budgetStatus' | 'costCheckPassed'> & {
+      initialReason: string;
+    };
+  };
 }

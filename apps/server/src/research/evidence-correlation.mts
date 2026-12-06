@@ -155,7 +155,7 @@ export function correlateEventsWithAttribution(options: {
   return correlations;
 }
 
-export function toPublicEventRead(
+export function toEventRead(
   event: KantoraEvent,
   linkedEvidence?: readonly CorrelatedEvidenceRef[],
 ): EventRead {
@@ -166,6 +166,8 @@ export function toPublicEventRead(
     summary: event.summary,
     publishedAt: event.publishedAt,
     asset: event.asset,
+    ...('permalink' in event.evidence && event.sourceId.startsWith('src:x:')
+      ? { postUrl: event.evidence.permalink } : {}),
     ...(event.provenance === undefined ? {} : { provenance: event.provenance }),
     ...(linkedEvidence !== undefined && linkedEvidence.length > 0 ? { linkedEvidence } : {}),
   };

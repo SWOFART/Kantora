@@ -1,5 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
+import type { EventFeedResponse, EventRead } from '../../../packages/contracts/src/event-decision-reads.mts'
 import { Plus } from 'lucide-react'
+import { NewsView } from './news-view'
 import { State, useAPI } from './api'
 import { coindeskFeed, SourceSetup, sourceSetup } from './source-setup'
 import {
@@ -10,12 +12,33 @@ import {
   type ManagedSource,
 } from './source-controls'
 import { Empty, Expandable, External, Fields, Tabs } from './ui-primitives'
-import { groupKeys, groups, networkName, SystemStatusStrip, type AttributionLink, type Group, type Health, type SourceHealth } from './watch-data'
+import { date, groupKeys, groups, networkName, type AttributionLink, type Group, type Health, type SourceHealth } from './watch-data'
 
 const sourceTabLabels: Record<Group, string> = {
-  wallets: 'Whale wallets',
+  wallets: 'Watched wallets',
   x: 'X accounts',
   news: 'Research feeds',
+}
+
+function sourceTitle(source: ManagedSource) {
+  const handle = source.handle?.replace(/^@+/, '')
+  return source.displayName || source.label || (handle ? '@' + handle : source.address || source.id)
+}
+
+const marketTerms = /\b(bitcoin|btc|ethereum|eth|hedera|hbar|defi|crypto|stablecoins?|blockchain|liquidity|staking|uniswap|saucerswap|usdc|solana|airdrop)\b|\bon[- ]chain\b|0x[\da-f]{40}\b/i
+
+function marketPostUrl(event: EventRead) {
+  if (event.eligibleForDecision !== true && !marketTerms.test(event.summary ?? '')) return undefined
+  try {
+    const url = new URL(event.postUrl ?? event.evidenceUrl)
+    if (url.protocol === 'https:' && ['x.com', 'twitter.com', 'www.x.com', 'www.twitter.com'].includes(url.hostname)
+      && /\/status\/\d+(?:\/|$)/.test(url.pathname)) {
+      return url.href
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
 }
 
 export function AdminSources({group}: {group: Group}) {
@@ -23,6 +46,7 @@ export function AdminSources({group}: {group: Group}) {
   const launch = useRef<HTMLButtonElement>(null)
   const [revision, setRevision] = useState(0)
   const sources = useAPI<{sources: ManagedSource[]}>('/sources', revision)
+  const events = useAPI<EventFeedResponse>('/events', revision)
   const links = useAPI<{links: AttributionLink[]}>('/sources/links', revision)
   const health = useAPI<Health>('/health', revision)
   const details = useAPI<{sources: SourceHealth[]}>('/sources/health', revision)
@@ -32,17 +56,15 @@ export function AdminSources({group}: {group: Group}) {
   const sourceLabel = (id: string) => {
     const found = sources.data?.sources.find(item => item.id === id)
     if (!found) return id
-    return found.label ?? found.displayName ?? (found.handle ? '@' + found.handle : found.address ?? found.id)
+    return sourceTitle(found)
   }
   return <State result={sources}>{() => {
     const list = getSources(group)
     const xSources = getSources('x')
     const walletSources = getSources('wallets')
-    const Icon = groups[group].icon
     const action = sourceSetup[group].action
     const refresh = () => { setRevision(value => value + 1) }
     return <div className="stack">
-      <SystemStatusStrip health={health.data}/>
       <Tabs
         label="Source type"
         variant="segmented"
@@ -52,15 +74,9 @@ export function AdminSources({group}: {group: Group}) {
           active: key === group,
         }))}
       />
-      {group === 'x' && research?.xTimelineConfigured === false && list.length > 0 && (
-        <Empty>Background X API polling is off; manage X accounts, Direct-X policies, or import posts manually below.</Empty>
-      )}
       <section className="source-setup">
         <div className="source-setup-bar">
-          <span className="source-icon"><Icon size={21} aria-hidden="true"/></span>
-          {list.length === 0 && <span className="source-empty">{
-            {wallets: 'No wallets yet', x: 'No X accounts yet', news: 'No news feeds yet'}[group]
-          }</span>}
+          <strong>{{wallets: 'Wallet watchlist', x: 'Tracked X accounts', news: 'Feeds used by Research'}[group]}</strong>
           <button ref={launch} className="plain-button source-add" aria-controls="source-form" aria-expanded={adding}
             aria-disabled={adding} onClick={() => { setAdding(true); }}><Plus size={16} aria-hidden="true"/>{action}</button>
         </div>
@@ -85,15 +101,16 @@ export function AdminSources({group}: {group: Group}) {
             link => link.xSourceId === source.id || link.walletSourceId === source.id,
           ) ?? []
           const fields: [string, ReactNode][] = []
-          if (source.handle) fields.push(['Account', '@' + source.handle])
+          if (source.handle) {
+            const handle = source.handle.replace(/^@+/, '')
+            fields.push(['Account', <External url={'https://x.com/' + encodeURIComponent(handle)}>{'@' + handle}</External>])
+          }
           if (source.xUserId) fields.push(['X user ID', source.xUserId])
           if (source.network) fields.push(['Blockchain', networkName(source.network)])
           if (source.address) fields.push(['Address', source.address])
           if (source.feedUrl) fields.push(['Feed', <External url={source.feedUrl}>Open feed</External>])
           if (source.enabled === false) {
             fields.push(['Monitoring', 'Paused'])
-          } else if (group === 'x' && research?.xTimelineConfigured === false) {
-            fields.push(['Monitoring', 'Manual / X polling off'])
           } else if (state) {
             fields.push(['Monitoring', state.freshness === 'fresh' ? 'Receiving updates' : state.freshness === 'stale' ? 'Updates delayed' : 'Waiting for updates'])
           } else if (details.data) {
@@ -121,11 +138,26 @@ export function AdminSources({group}: {group: Group}) {
               </>,
             ])
           })
-          const cardTitle =
-            (source.displayName ?? source.label ?? (source.handle ? '@' + source.handle : source.address) ?? groups[group].title) +
-            (source.enabled === false ? ' · Paused' : '')
-          return <Expandable key={source.id} title={cardTitle}>
+          const sourceEvents = events.data?.events.filter(event => event.sourceId === source.id)
+            .flatMap(event => {
+              const url = group === 'x' ? marketPostUrl(event) : event.evidenceUrl
+              return url ? [{event, url}] : []
+            })
+            .sort((a, b) => (b.event.publishedAt ?? b.event.observedAt).localeCompare(a.event.publishedAt ?? a.event.observedAt))
+            .slice(0, 5)
+          return <Expandable key={source.id} title={sourceTitle(source) + (source.enabled === false ? ' · Paused' : '')}>
             {fields.length > 0 ? <Fields items={fields}/> : <Empty>Source details unavailable.</Empty>}
+            <section className="source-activity">
+              <h3>{group === 'x' ? 'Recent market posts' : group === 'wallets' ? 'Recent wallet activity' : 'Latest ingested headlines'}</h3>
+              {events.loading ? <p className="policy-muted">Loading source activity…</p> : events.error ? <Empty error>Could not load source activity.</Empty>
+                : sourceEvents?.length ? <ul className="source-activity-list">{sourceEvents.map(({event, url}) => (
+                  <li key={event.id} className="source-activity-item">
+                    <strong><External url={url}>{event.summary || (event.asset ? event.asset.symbol + ' event' : 'Source evidence')}</External></strong>
+                    {url !== event.evidenceUrl && <External url={event.evidenceUrl}>Primary evidence</External>}
+                    <time dateTime={event.publishedAt ?? event.observedAt}>{date(event.publishedAt ?? event.observedAt)}</time>
+                  </li>
+                ))}</ul> : <p className="policy-muted">{group === 'x' ? 'No ingested market posts with a source link.' : 'No activity recorded for this source.'}</p>}
+            </section>
             {source.kind === 'x_profile' && source.xUserId && (
               <DirectXPolicyPanel xUserId={source.xUserId} onUpdated={refresh}/>
             )}
@@ -135,8 +167,14 @@ export function AdminSources({group}: {group: Group}) {
       {group === 'wallets' && list.length > 0 && poolCount !== undefined && <Expandable title="DEX swap verification">
         <Fields items={[[ 'Supported pools', poolCount ]]}/>
       </Expandable>}
-      <ManualImportPanel xSources={xSources} onImported={refresh}/>
-      <LinkAttributionPanel xSources={xSources} walletSources={walletSources} onLinked={refresh}/>
+      {group === 'news' ? <section className="stack operator-section">
+        <h2>Market and protocol headlines</h2>
+        <p className="section-description">Read-only headlines. Feeds configured above supply the Research worker.</p>
+        <NewsView/>
+      </section> : <Expandable title="Advanced source tools">
+        <ManualImportPanel xSources={xSources} onImported={refresh}/>
+        <LinkAttributionPanel xSources={xSources} walletSources={walletSources} onLinked={refresh}/>
+      </Expandable>}
     </div>
   }}</State>
 }
