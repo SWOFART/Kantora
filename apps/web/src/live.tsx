@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, Settings2 } from 'lucide-react'
 import { State, useAPI } from './api'
 import { Empty, Expandable, External, Fields, PrimaryNav, SkipLink, Tabs, Timeline, TimelineItem } from './ui-primitives'
 import type { ManagedSource } from './source-controls'
-import { date, groups, groupKeys, networkName, SystemStatusStrip, type Group, type Health } from './watch-data'
+import { date, groups, groupKeys, networkName, SystemStatusStrip, type AttributionLink, type Group, type Health } from './watch-data'
 import { NewsView } from './news-view'
 import { ResearchView } from './research-view'
 import { AboutView } from './about-view'
@@ -79,14 +79,28 @@ type EventRead = {
 type Decision = {id: string; eventId: string; status: string; action?: string; reason?: {code: string}}
 type Source = ManagedSource
 type Quote = {network: string; amountInBaseUnits: string; amountOutBaseUnits: string}
-type Quotes = {reference: Quote; saucerSwap: Quote}
+type Quotes = {reference: Quote; saucerSwap?: Quote; execution?: Quote}
+type TreasuryPermitEvidence = {
+  hookAddress: string
+  treasurySigner: string
+  decisionIdHash: string
+  maxAmountIn: string
+  expiresAt: string
+}
 type Evidence = {
   source: {url: string}
   baseline: {action: string; reason: string; quotes?: Quotes}
   finalQuotes?: Quotes
   budgetStatus: string
   researchPayment?: {network: string; txId: string; amountBaseUnits: string; asset: string}
-  swapReceipt?: {transactionId: string; actualOutBaseUnits: string; evidenceUrl: string}
+  swapReceipt?: {
+    transactionId: string
+    actualOutBaseUnits: string
+    evidenceUrl: string
+    venue?: string
+    network?: string
+    treasuryPermit?: TreasuryPermitEvidence
+  }
   hcs?: {topicId: string; sequence: string}
 }
 
@@ -102,10 +116,25 @@ const reasonLabels: Record<string, string> = {
   SWAP_FAILED: 'Swap failed',
   SWAP_RESERVATION_REJECTED: 'Trade budget was unavailable',
   RESEARCH_RESERVATION_REJECTED: 'Research budget was unavailable',
+  INSUFFICIENT_EXPECTED_BENEFIT: 'Skipped: expected benefit below Research + execution cost',
+  EVENT_ASSET_MISMATCH: 'Skipped: event asset outside active market pair',
+  PAID_RESEARCH_REQUIRED: 'Paid Research verification required before swap',
+  REFERENCE_SHORTFALL_EXCEEDED: 'Skipped: execution price deviated from Uniswap v4 reference',
+  BENEFIT_UNAVAILABLE: 'Skipped: independent benefit estimate unavailable',
+  RESEARCH_BUDGET_EXCEEDED: 'Skipped: Research budget limit reached',
 }
 const labelReason = (code: string) => reasonLabels[code] ?? code.toLowerCase().replaceAll('_', ' ').replace(/^./, char => char.toUpperCase())
 const statusText = (decision?: Decision) => decision ? statusLabels[decision.status] ?? decision.status : 'Signal received'
 const detailLink = (kind: 'decisions' | 'events', id: string) => '#/' + kind + '/' + encodeURIComponent(id)
+
+function explorerAddressUrl(network?: string, address?: string): string | undefined {
+  if (!network || !address) return undefined
+  if (network === 'ethereum-mainnet') return 'https://etherscan.io/address/' + encodeURIComponent(address)
+  if (network === 'ethereum-sepolia' || network === 'sepolia') return 'https://sepolia.etherscan.io/address/' + encodeURIComponent(address)
+  if (network === 'hedera-testnet') return 'https://hashscan.io/testnet/account/' + encodeURIComponent(address)
+  if (network === 'hedera-mainnet') return 'https://hashscan.io/mainnet/account/' + encodeURIComponent(address)
+  return undefined
+}
 
 function eventTitle(event: EventRead, source?: Source) {
   if (event.summary) return event.summary
@@ -123,25 +152,68 @@ function eventTitle(event: EventRead, source?: Source) {
 
 function Watch({group}: {group?: Group}) {
   const sources = useAPI<{sources: Source[]}>('/sources')
+  const links = useAPI<{links: AttributionLink[]}>('/sources/links')
+  const events = useAPI<{events: EventRead[]}>('/events')
   const health = useAPI<Health>('/health')
   const getSources = (key: Group) => sources.data?.sources.filter(source => source.kind === groups[key].kind) ?? []
+  const sourceName = (id: string) => {
+    const found = sources.data?.sources.find(item => item.id === id)
+    if (!found) return id
+    return found.displayName ?? found.label ?? (found.handle ? '@' + found.handle : found.address ?? found.id)
+  }
   if (group) {
     return <State result={sources}>{() => {
       const list = getSources(group).filter(source => source.enabled !== false)
+      const allEvents = events.data?.events ?? []
       return <div className="stack">
         <SystemStatusStrip health={health.data}/>
         {group === 'x' && health.data?.worker.modules?.research?.details?.xTimelineConfigured === false &&
-          <Empty>X monitoring is off.</Empty>}
+          <Empty>Live X timeline polling is off; manually imported X signals and source profiles are shown below.</Empty>}
         {list.length === 0 && <Empty>{group === 'x' ? 'No X accounts are being watched.' : 'No wallets are being watched.'}</Empty>}
-        {list.map(source => (
-          <Expandable key={source.id} title={source.displayName ?? source.label ?? (source.handle ? '@' + source.handle : source.address ?? source.id)}>
-            <Fields items={[
-              ...(source.handle ? [['Account', '@' + source.handle] as [string, string]] : []),
-              ...(source.network ? [['Blockchain', networkName(source.network)] as [string, string]] : []),
-              ...(source.address ? [['Address', source.address] as [string, string]] : []),
-            ]}/>
+        {list.map(source => {
+          const explorer = explorerAddressUrl(source.network, source.address)
+          const relatedLinks = (links.data?.links ?? []).filter(
+            link => link.xSourceId === source.id || link.walletSourceId === source.id,
+          )
+          const sourceEvents = allEvents
+            .filter(event => event.sourceId === source.id)
+            .sort((a, b) => (b.publishedAt ?? b.observedAt).localeCompare(a.publishedAt ?? a.observedAt))
+            .slice(0, 5)
+          const fields: [string, ReactNode][] = [
+            ...(source.handle ? [['Account', <External url={'https://x.com/' + encodeURIComponent(source.handle)}>{'@' + source.handle}</External>] as [string, ReactNode]] : []),
+            ...(source.network ? [['Blockchain', networkName(source.network)] as [string, ReactNode]] : []),
+            ...(source.address ? [['Address', explorer ? <External url={explorer}>{source.address}</External> : source.address] as [string, ReactNode]] : []),
+            ...relatedLinks.map((link, index): [string, ReactNode] => {
+              const peerId = link.xSourceId === source.id ? link.walletSourceId : link.xSourceId
+              return [
+                relatedLinks.length > 1 ? `Linked source ${String(index + 1)}` : 'Linked source',
+                `${sourceName(peerId)} · ${link.verificationStatus.replaceAll('_', ' ')}`,
+              ]
+            }),
+          ]
+          const title = source.displayName ?? source.label ?? (source.handle ? '@' + source.handle : source.address ?? source.id)
+          const summaryTitle = sourceEvents.length > 0 ? `${title} · ${String(sourceEvents.length)} recent` : title
+          return <Expandable key={source.id} title={summaryTitle}>
+            <Fields items={fields}/>
+            <section className="source-activity" aria-label="Recent source activity">
+              <h3>{group === 'x' ? 'Recent posts & signals' : 'Recent wallet activity'}</h3>
+              {sourceEvents.length > 0 ? <ul className="source-activity-list">
+                {sourceEvents.map(event => {
+                  const outcome = verificationLabel(event)
+                  return <li key={event.id} className="source-activity-item">
+                    <strong><a href={detailLink('events', event.id)}>{eventTitle(event, source)}</a></strong>
+                    <span className="source-activity-meta">
+                      {outcome && <span>{outcome}</span>}
+                      {event.asset && <span>{event.asset.symbol}</span>}
+                      <time dateTime={event.publishedAt ?? event.observedAt}>{date(event.publishedAt ?? event.observedAt)}</time>
+                      <External url={event.evidenceUrl}>Proof</External>
+                    </span>
+                  </li>
+                })}
+              </ul> : <p className="policy-muted">No recorded activity yet for this source.</p>}
+            </section>
           </Expandable>
-        ))}
+        })}
       </div>
     }}</State>
   }
@@ -336,8 +408,21 @@ function DecisionDetail({id}: {id: string}) {
     <CheckTrace decision={decision} evidence={evidence}/>
     {(evidence?.researchPayment || evidence?.swapReceipt) && <Expandable title="Receipts"><Fields items={[
       ...(evidence.researchPayment ? [['Research payment', <ResearchPayment payment={evidence.researchPayment}/>] as [string, ReactNode]] : []),
-      ...(evidence.swapReceipt ? [['Swap', <External url={evidence.swapReceipt.evidenceUrl}>{evidence.swapReceipt.transactionId}</External>] as [string, ReactNode],
-        ['Actual output', `${evidence.swapReceipt.actualOutBaseUnits} base units`] as [string, string]] : []),
+      ...(evidence.swapReceipt ? [
+        ['Swap', <External url={evidence.swapReceipt.evidenceUrl}>{evidence.swapReceipt.transactionId}</External>] as [string, ReactNode],
+        ...(evidence.swapReceipt.venue ? [['Execution venue', evidence.swapReceipt.venue === 'uniswap-v4' ? 'Uniswap v4' : 'SaucerSwap V2'] as [string, string]] : []),
+        ...(evidence.swapReceipt.network ? [['Execution network', networkName(evidence.swapReceipt.network)] as [string, string]] : []),
+        ['Actual output', `${evidence.swapReceipt.actualOutBaseUnits} base units`] as [string, string],
+        ...(evidence.swapReceipt.treasuryPermit ? [
+          [
+            'Treasury Gate Hook',
+            <External url={'https://sepolia.etherscan.io/address/' + encodeURIComponent(evidence.swapReceipt.treasuryPermit.hookAddress)}>
+              {evidence.swapReceipt.treasuryPermit.hookAddress}
+            </External>,
+          ] as [string, ReactNode],
+          ['Treasury signer', evidence.swapReceipt.treasuryPermit.treasurySigner] as [string, string],
+        ] : []),
+      ] : []),
     ]}/></Expandable>}
     <Expandable title="Record details">
       <Fields items={[
@@ -350,9 +435,14 @@ function DecisionDetail({id}: {id: string}) {
         ] as [string, ReactNode][] : []),
       ]}/>
       {([['First quote', evidence?.baseline.quotes], ['Final quote', evidence?.finalQuotes]] as const).map(([label, quotes]) => quotes &&
-        <section key={label} className="quote"><h3>{label}</h3><Fields items={Object.entries(quotes).map(([venue, quote]) =>
-          [venue === 'reference' ? 'Uniswap reference' : 'SaucerSwap', `${quote.amountInBaseUnits} → ${quote.amountOutBaseUnits} base units · ${quote.network}`]
-        )}/></section>
+        <section key={label} className="quote"><h3>{label}</h3><Fields items={Object.entries(quotes).map(([venue, quote]) => {
+          const venueLabel = venue === 'reference'
+            ? 'Uniswap reference'
+            : venue === 'execution'
+              ? (quote.network.includes('sepolia') || quote.network.includes('ethereum') ? 'Uniswap v4 execution' : 'Execution')
+              : 'SaucerSwap'
+          return [venueLabel, `${quote.amountInBaseUnits} → ${quote.amountOutBaseUnits} base units · ${networkName(quote.network)}`]
+        })}/></section>
       )}
     </Expandable>
   </div>}</State>
@@ -409,10 +499,10 @@ function App() {
         : <img className="brand-mark" src="/mark.svg" width="34" height="34" alt=""/>}Kantora</a>
       <PrimaryNav items={[
         {href: '#/research', label: 'Research', active: isResearch},
+        {href: '#/watch', label: 'Watch', active: !isActivity && !isAgents && !isNews && !isResearch && !isAbout},
         {href: '#/news', label: 'News', active: isNews},
         {href: '#/activity', label: 'Activity', active: isActivity},
         {href: '#/agents', label: 'Agents', active: isAgents},
-        ...(!defaultView ? [{href: '#/watch', label: 'Watch', active: !isActivity && !isAgents && !isNews && !isResearch && !isAbout}] : []),
       ]}/>
       <a className="workspace-link" href="/admin"><Settings2 size={16} aria-hidden="true"/>Admin</a>
     </div></header>

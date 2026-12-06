@@ -1,8 +1,12 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Pool } from 'pg';
 import { AGENT_IDENTITY_SCHEMA_VERSION, SEPOLIA_CHAIN_ID } from '@kantora/contracts/agent-identity';
 import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-manifest';
 import { TRADER_API_VERSION } from '../../../packages/contracts/src/event-decision-reads.mts';
+import { UNISWAP_V4_DEPLOYMENTS } from './evm/uniswap-v4-gateway.mts';
 import { checkDatabaseHealth } from './db/pool.mts';
 import { writeWebAsset } from './http/web.mts';
 import type { AgentDirectory } from './identity/agent-directory.mts';
@@ -84,7 +88,17 @@ function writeRead(res: ServerResponse, method: string, status: number, body: un
   writeJson(res, status, body);
 }
 
-const sourcePaths = new Set(['/owner/session', '/sources', '/sources/links', '/sources/x', '/sources/wallet', '/sources/feed']);
+const sourcePaths = new Set([
+  '/owner/session',
+  '/owner/trader',
+  '/owner/trader/pause',
+  '/owner/trader/limits',
+  '/sources',
+  '/sources/links',
+  '/sources/x',
+  '/sources/wallet',
+  '/sources/feed',
+]);
 const maxSourceBodyBytes = 65_536;
 
 function isDelegatedResearchPath(pathname: string): boolean {
@@ -205,37 +219,94 @@ export async function buildHealthPayload(options: HttpServerOptions): Promise<He
   };
 }
 
+interface SepoliaHookSummary {
+  hookAddress: string;
+  hookExplorerUrl: string;
+  hookedPoolId: string;
+  treasurySigner: string;
+  deployerAddress: string;
+}
+
+function readSepoliaHookSummary(): SepoliaHookSummary | undefined {
+  try {
+    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+    const target = resolve(repoRoot, 'deployments', 'uniswap-v4-sepolia.json');
+    if (!existsSync(target)) return undefined;
+    const raw = JSON.parse(readFileSync(target, 'utf8')) as {
+      deployerAddress?: string;
+      treasurySigner?: string;
+      hookedPoolId?: string;
+      contracts?: { hookAddress?: string; hookExplorerUrl?: string };
+    };
+    const hookAddress = raw.contracts?.hookAddress;
+    const hookedPoolId = raw.hookedPoolId;
+    const treasurySigner = raw.treasurySigner;
+    const deployerAddress = raw.deployerAddress;
+    if (!hookAddress || !hookedPoolId || !treasurySigner || !deployerAddress) {
+      return undefined;
+    }
+    return {
+      hookAddress,
+      hookExplorerUrl: raw.contracts?.hookExplorerUrl ?? `https://sepolia.etherscan.io/address/${hookAddress}`,
+      hookedPoolId,
+      treasurySigner,
+      deployerAddress,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export function buildLlmsTxt(options: Pick<HttpServerOptions, 'manifest' | 'stagingUrl'>): string {
   const baseUrl = options.stagingUrl.replace(/\/+$/, '');
   const { manifest } = options;
   const hederaCaip2 = `hedera:${manifest.network}`;
   const researchAccount = manifest.accounts.research.accountId ?? 'pending-provisioning';
+  const traderAccount = manifest.accounts.trader.accountId ?? 'pending-provisioning';
+  const treasuryAccount = manifest.accounts.treasury.accountId ?? 'pending-provisioning';
+  const sepoliaDeployment = UNISWAP_V4_DEPLOYMENTS['ethereum-sepolia'];
+  const sepoliaHook = readSepoliaHookSummary();
 
   return [
     '# Kantora',
     '',
-    '> Autonomous Hedera DeFi research, market validation, and bounded trading service with x402 paid signal delivery.',
+    '> Autonomous multi-venue DeFi research, market validation, and Treasury-gated trading suite with x402 paid signal delivery across Hedera Testnet and Ethereum Sepolia.',
     '',
-    '## Network & Settlement',
+    '## Agent Identities & Discovery (ENSv2 Sepolia + Hedera HCS-14)',
+    '- `kantora.eth` — Orchestrator entry point (`orchestrator`)',
+    `- \`research.kantora.eth\` — Research signal publisher & x402 seller (Hedera \`${researchAccount}\`, HCS-14 topic \`0.0.11755628\`)`,
+    `- \`trader.kantora.eth\` — Autonomous Trader agent (Hedera \`${traderAccount}\`, Sepolia EOA \`${sepoliaHook?.deployerAddress ?? '0xDfC925B3d2f5Cc71896351B5442CD98c633bAdbf'}\`)`,
+    `- \`treasury.kantora.eth\` — Treasury reserve & cap enforcer (Hedera \`${treasuryAccount}\`, Sepolia permit signer \`${sepoliaHook?.treasurySigner ?? '0x9d0EFFA83D7af17A8ca10B34F7624330a1ddc03f'}\`)`,
+    `- Resolve any agent live: \`GET ${baseUrl}/agents/{ensName}\` (on-chain Sepolia ENSv2 lookup with explicit 404 missing / 410 expired outcomes)`,
+    '',
+    '## Network, Venues & On-Chain Risk Enforcement',
     `- Base URL: ${baseUrl}`,
-    `- Hedera Network: ${hederaCaip2} (chainId ${String(manifest.chainId)})`,
-    `- Mirror Node: ${manifest.mirrorNodeUrl}`,
+    `- Hedera Network: ${hederaCaip2} (chainId ${String(manifest.chainId)}), Mirror Node: ${manifest.mirrorNodeUrl}`,
+    `- SaucerSwap Execution Router: \`${manifest.saucerSwap.routerId}\` (\`${manifest.saucerSwap.poolVersion}\`)`,
     `- Research Recipient Account: ${researchAccount}`,
-    `- Supported Tokens: USDC (${manifest.tokens.usdc.tokenId}, ${String(manifest.tokens.usdc.decimals)} decimals), WHBAR (${manifest.tokens.whbar.tokenId}, ${String(manifest.tokens.whbar.decimals)} decimals)`,
+    `- Supported Hedera Tokens: USDC (${manifest.tokens.usdc.tokenId}, ${String(manifest.tokens.usdc.decimals)} decimals), WHBAR (${manifest.tokens.whbar.tokenId}, ${String(manifest.tokens.whbar.decimals)} decimals)`,
+    `- Ethereum Sepolia Uniswap v4 (chainId ${String(sepoliaDeployment?.chainId ?? 11155111)}): PoolManager \`${sepoliaDeployment?.poolManager ?? '0xE03A1074c86CFeDd5C142C4F04F1a1536e203543'}\`, UniversalRouter \`${sepoliaDeployment?.universalRouter ?? '0x3A9D48AB9751398BbFa63ad67599Bb04e4BdF98b'}\`, V4Quoter \`${sepoliaDeployment?.quoter ?? '0x68afa8b853caa7a2d40b0f6aee5c4dbc147c8244'}\``,
+    ...(sepoliaHook === undefined
+      ? []
+      : [
+          `- On-Chain Hook Gate (\`KantoraTreasuryGateHook\`): \`${sepoliaHook.hookAddress}\` (${sepoliaHook.hookExplorerUrl})`,
+          `- Gated Sepolia ETH/USDC PoolId: \`${sepoliaHook.hookedPoolId}\` — \`beforeSwap\` rejects swaps lacking a single-use EIP-191 Treasury permit (\`MissingTreasuryPermit\`) while permitting read-only \`V4Quoter\` quotes.`,
+        ]),
     '- Signal Serialization: `kantora.signal.v1` (canonical JSON signed with Ed25519)',
     '',
-    '## Free Discovery & Read-Only Endpoints',
-    `- GET ${baseUrl}/health — service, database, worker, and ingestion source freshness status`,
+    '## Free Discovery & Read-Only Intelligence Endpoints',
+    `- GET ${baseUrl}/health — service, database, worker, active venues, and ingestion source freshness status`,
     `- GET ${baseUrl}/manifest — public Hedera network, tokens, SaucerSwap contracts, and provisioned agent accounts`,
     `- GET ${baseUrl}/agents — discoverable ENSv2 (Sepolia) and HCS-14 agent identities`,
     `- GET ${baseUrl}/agents/{ensName} — resolve a single agent by ENS name (explicit 404 missing / 410 expired outcomes)`,
-    `- GET ${baseUrl}/events — live ingested official announcements and confirmed wallet swaps`,
-    `- GET ${baseUrl}/events/{id} — single live event with primary source evidence`,
-    `- GET ${baseUrl}/decisions — published trading decisions`,
-    `- GET ${baseUrl}/decisions/{id} — single decision with auditable evidence links`,
-    `- GET ${baseUrl}/news — recent headlines from publishers and protocol feeds`,
-    `- GET ${baseUrl}/sources — live trusted news, X profile, and wallet sources`,
-    `- GET ${baseUrl}/sources/links — wallet-to-X attribution links with provenance`,
+    `- GET ${baseUrl}/sources — watched whale wallets (Ethereum Mainnet & Hedera), X profiles, and official news feeds`,
+    `- GET ${baseUrl}/sources/links — wallet-to-X attribution links with verification status and provenance`,
+    `- GET ${baseUrl}/sources/health — per-source freshness, cursors, and recent fetch errors`,
+    `- GET ${baseUrl}/events — live ingested official announcements, X posts, and confirmed whale wallet swaps`,
+    `- GET ${baseUrl}/events/{id} — single live event with primary source proof and linked evidence`,
+    `- GET ${baseUrl}/decisions — published trading decisions (` + '`EXECUTE`' + ` & economic ` + '`SKIP`' + `)`,
+    `- GET ${baseUrl}/decisions/{id} — full decision audit trail (quotes, x402 payment, Treasury check, swap receipt, HCS attestation)`,
+    `- GET ${baseUrl}/news — Market news and Protocol updates RSS headlines`,
     `- GET ${baseUrl}/research/offers — active x402 signal offers (asset, topic, price, paymentAsset, network, recipient, expiresAt)`,
     `- GET ${baseUrl}/research/offers/{offerId} — details for a single signal offer`,
     `- GET ${baseUrl}/research/keys — active and historical rotated Ed25519 verification keys`,
@@ -250,6 +321,10 @@ export function buildLlmsTxt(options: Pick<HttpServerOptions, 'manifest' | 'stag
     '- Step 4: Sign a Hedera `TransferTransaction` using `@x402/hedera` and retry `POST /research/signals` with the same `Idempotency-Key` and `PAYMENT-SIGNATURE` header.',
     '- Step 5: Receive HTTP `200` with `PAYMENT-RESPONSE` settlement header, Ed25519-signed `signal` (`kantora.signal.v1`), `receipt`, and `verificationKey`.',
     '- Safety guarantees: repeat requests by the same buyer with the same `Idempotency-Key` replay the purchased signal with zero extra charge; invalid or expired offers return `400`/`404`/`410` before settlement; verify signatures offline using `GET /research/keys`.',
+    '',
+    '## Access Boundary',
+    '- Public read-only endpoints (`/health`, `/manifest`, `/agents`, `/sources`, `/events`, `/decisions`, `/news`, `/research/offers`, `/research/keys`) and x402 checkout (`POST /research/signals`) require no admin session.',
+    '- Mutations (`POST /sources/*`, `PATCH/DELETE /sources/{id}`, `POST /sources/import`, Direct-X purchase policies, `GET/POST /owner/trader*`, `POST /treasury/top-ups`) require an authenticated owner session.',
     '',
   ].join('\n');
 }

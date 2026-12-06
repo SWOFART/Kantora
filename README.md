@@ -1,0 +1,119 @@
+# Kantora
+
+**Autonomous multi-agent DeFi market intelligence, x402 paid signal commerce, and Treasury-gated execution across Hedera Testnet (SaucerSwap V2 + HCS) and Ethereum Sepolia (Uniswap v4 `KantoraTreasuryGateHook` + ENSv2).**
+
+- **Live Deployment:** https://kantora.kapustazh.dev
+- **Machine-Readable Agent Entry (`/llms.txt`):** https://kantora.kapustazh.dev/llms.txt
+- **Live Agent Directory (ENSv2 + HCS-14):** https://kantora.kapustazh.dev/agents
+
+---
+
+## Core Architecture & Economic Loop
+
+Kantora separates signal origination, autonomous trading, and capital enforcement into **three distinct on-chain and off-chain agents**:
+
+```mermaid
+flowchart LR
+  Sources["Whale Wallets (ETH + Hedera) / X Profiles / CoinDesk RSS"] --> Research["Research Agent (research.kantora.eth · 0.0.11754703)"]
+  Research -->|"Ed25519 Signed Signal + x402 v2 Invoice"| X402["External Buyers & Autonomous Trader"]
+  X402 -->|"402 -> Hedera Transfer -> 200 Signal"| Trader["Trader Agent (trader.kantora.eth · 0.0.11754702 · 0xDfC9...Adbf)"]
+  Trader -->|"Reference + Execution Quotes + Benefit Check"| Venues["Hedera SaucerSwap V2 & Sepolia Uniswap v4"]
+  Treasury["Treasury Agent (treasury.kantora.eth · 0.0.11754701 · 0x9d0E...03f)"] -->|"PostgreSQL Caps + Pause + EIP-191 Hook Permit"| Hook["KantoraTreasuryGateHook (0x6E7C...c080)"]
+  Hook --> Venues
+  Trader -->|"EXECUTE or SKIP Digest"| HCS["Hedera HCS Topic 0.0.11754708"]
+```
+
+### Key Properties
+- **Research earns revenue via x402 v2 (`@x402/hedera`):** Watches Ethereum Mainnet & Hedera whale wallets, X profiles, and official RSS feeds; runs Rhizo LLM verification (`nvidia/nemotron-3.5-bolt`); sells `kantora.signal.v1` Ed25519-signed payloads over HTTP `402 -> PAYMENT-SIGNATURE -> 200` with buyer binding and single-charge `Idempotency-Key` replay.
+- **Trader refuses negative-EV trades:** Records baseline intent before unlocking paid research, compares cross-venue prices (**Uniswap v4 `V4Quoter`** reference vs executable **SaucerSwap V2** or **Uniswap v4** pool), verifies independent expected benefit against Research + execution fees, and records either `EXECUTE` or an explained economic `SKIP` (`INSUFFICIENT_EXPECTED_BENEFIT`), attested to Hedera Consensus Service (`HCS`).
+- **Treasury enforces hard bounds off-chain AND on-chain:**
+  - **PostgreSQL Treasury Ledger:** Atomic balance reservations, UTC daily limits, per-action limits, fee reserves, purchase-slot limits, and operator Pause/Resume controllable live from `/admin` (`GET/POST /owner/trader*`).
+  - **Ethereum Sepolia On-Chain Gate ([`KantoraTreasuryGateHook`](contracts/uniswap-v4/KantoraTreasuryGateHook.sol)):** A Uniswap v4 `beforeSwap` hook deployed via `CREATE2` (`0x0080`) that blocks swaps lacking a single-use EIP-191 signature from the separate Treasury Signer (`0x9d0E...03f`), while letting read-only `V4Quoter` quotes run freely.
+
+---
+
+## Three-Agent Identity & Role Separation
+
+| Agent | ENSv2 Name (Sepolia) | Hedera Testnet Account | Ethereum Sepolia Address | Responsibility (Strictly Scoped) |
+|---|---|---|---|---|
+| **Orchestrator** | [`kantora.eth`](https://kantora.kapustazh.dev/agents/kantora.eth) | Root Metadata | Resolver `0x4c4470aAdEe137062cF6E9973129E3bE0112543f` | Public service discovery (`/health`, `/manifest`, `/llms.txt`) |
+| **Research** | [`research.kantora.eth`](https://kantora.kapustazh.dev/agents/research.kantora.eth) | [`0.0.11754703`](https://hashscan.io/testnet/account/0.0.11754703) | `0x0000...b35ccf` (Updater `0x292d...633eb`) | Source ingestion, Rhizo synthesis, Ed25519 signing, x402 recipient (no swap key) |
+| **Trader** | [`trader.kantora.eth`](https://kantora.kapustazh.dev/agents/trader.kantora.eth) | [`0.0.11754702`](https://hashscan.io/testnet/account/0.0.11754702) | [`0xDfC925B3d2f5Cc71896351B5442CD98c633bAdbf`](https://sepolia.etherscan.io/address/0xDfC925B3d2f5Cc71896351B5442CD98c633bAdbf) | Bounded x402 purchases, multi-venue quote checks, SaucerSwap & Uniswap v4 execution |
+| **Treasury** | [`treasury.kantora.eth`](https://kantora.kapustazh.dev/agents/treasury.kantora.eth) | [`0.0.11754701`](https://hashscan.io/testnet/account/0.0.11754701) | [`0x9d0EFFA83D7af17A8ca10B34F7624330a1ddc03f`](https://sepolia.etherscan.io/address/0x9d0EFFA83D7af17A8ca10B34F7624330a1ddc03f) | Atomic budgets, spend limits, operator pause, HCS attestations, EIP-191 swap permits |
+
+---
+
+## Verified Live On-Chain Evidence
+
+| Proof | Network | Reference / Transaction |
+|---|---|---|
+| **Public Service & `/llms.txt`** | HTTPS | https://kantora.kapustazh.dev · [`/llms.txt`](https://kantora.kapustazh.dev/llms.txt) |
+| **External Buyer x402 Signal Purchase** | Hedera Testnet | Buyer `0.0.11734880` → Research (`50000` `0.0.429274`): [`0.0.7162784@1796516964.078578597`](https://hashscan.io/testnet/transaction/0.0.7162784-1796516964-078578597) |
+| **Autonomous Trader Paid-Research `EXECUTE`** | Hedera Testnet | Decision [`decision:live:evt:hedera:live:0.0.11749713-1796516047-974265727:0`](https://kantora.kapustazh.dev/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0) (x402 pay [`0.0.11754702-1796528598-509601888`](https://hashscan.io/testnet/transaction/0.0.11754702-1796528598-509601888) → SaucerSwap swap [`0.0.11754702-1796528663-152710710`](https://hashscan.io/testnet/transaction/0.0.11754702-1796528663-152710710): `1000` USDC → `1941511` WHBAR) |
+| **Hedera HCS Decision Attestation** | Hedera Testnet | Topic `0.0.11754708` (Seq `1`): [`0.0.11754701-1796528721-950961665`](https://hashscan.io/testnet/transaction/0.0.11754701-1796528721-950961665) |
+| **HCS-14 Research Identity Registration** | Hedera Testnet | Topic [`0.0.11755628` msg 1](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11755628/messages/1) |
+| **ENSv2 Scoped Permissioned Resolver Update** | Ethereum Sepolia | Resolver [`0x1f5c749F284E18b1c5460f607E3FE328eA883183`](https://sepolia.etherscan.io/address/0x1f5c749F284E18b1c5460f607E3FE328eA883183) · Tx [`0x8f4e3e06...`](https://sepolia.etherscan.io/tx/0x8f4e3e06bf85a84958e4e266f58727c5aace3907ef70771886d6c27b93f974ec) |
+| **Uniswap v4 `KantoraTreasuryGateHook`** | Ethereum Sepolia | Contract [`0x6E7Cbc10a097f05F10FD63b4B618Dd2e852Ec080`](https://sepolia.etherscan.io/address/0x6E7Cbc10a097f05F10FD63b4B618Dd2e852Ec080) · Deploy Block `12280394` [`0xc71e0c9d...`](https://sepolia.etherscan.io/tx/0xc71e0c9d924726640d2be39ec0feb575466e4cae5c1ec8da7f4c8dfd110282f7) |
+| **Hooked `ETH / USDC` Pool & Liquidity** | Ethereum Sepolia | Pool Init Block `12280396` [`0xdf7803c2...`](https://sepolia.etherscan.io/tx/0xdf7803c2c3ad37bfb74242d1603b436c92bbc6bbb5172b1142f2db5f79670321) · LP Mint Block `12280415` [`0xc1443b14...`](https://sepolia.etherscan.io/tx/0xc1443b14baae4df92600db4fc5653e3a244f048f6a9fbe7122ced44a5f9a88d7) |
+| **Treasury-Authorized Uniswap v4 Swaps** | Ethereum Sepolia | Hook proof Block `12280416` [`0xdb6da063...`](https://sepolia.etherscan.io/tx/0xdb6da063531809107fafd10619354f49d53563f91d11bd658b827b07be202c7c) · Gateway swap Block `12280419` [`0x44502bdd...`](https://sepolia.etherscan.io/tx/0x44502bddbca9096115346d69cb7cf6687164584f8b8a2e0e0e5177131a944bf0) (`0.00001 ETH -> 0.449229 USDC`) |
+
+---
+
+## Code Integration Index (By Partner Track)
+
+### Hedera (SaucerSwap V2, x402, HCS, HCS-14)
+- SaucerSwap V2 quote adapter & Trader execution gateway: [`apps/server/src/trader/live-quotes.mts`](apps/server/src/trader/live-quotes.mts#L108) · [`apps/server/src/hedera/trader-gateway.mts`](apps/server/src/hedera/trader-gateway.mts#L70)
+- Paid Research Decision Engine: [`apps/server/src/trader/paid-research-trader.mts`](apps/server/src/trader/paid-research-trader.mts#L413)
+- x402 v2 Signal Seller & Blocky402 Verifier: [`apps/server/src/research/x402-service.mts`](apps/server/src/research/x402-service.mts#L144)
+- HCS Decision Attestation Publisher: [`apps/server/src/hedera/decision-attestations.mts`](apps/server/src/hedera/decision-attestations.mts)
+
+### Uniswap v4 & Custom Hook (`KantoraTreasuryGateHook`)
+- `KantoraTreasuryGateHook.sol` (`beforeSwap` EIP-191 permit + single-use replay guard + `V4Quoter` bypass): [`contracts/uniswap-v4/KantoraTreasuryGateHook.sol`](contracts/uniswap-v4/KantoraTreasuryGateHook.sol#L7-L191)
+- CREATE2 Salt Miner & Treasury Permit Signer/Verifier: [`apps/server/src/evm/treasury-permit.mts`](apps/server/src/evm/treasury-permit.mts#L65-L248)
+- `UniversalRouter` `V4_SWAP` Encoder & Gateway: [`apps/server/src/evm/uniswap-v4-gateway.mts`](apps/server/src/evm/uniswap-v4-gateway.mts#L125-L620)
+- Uniswap v4 Quote Provider & Shortfall Guard: [`apps/server/src/trader/live-quotes.mts`](apps/server/src/trader/live-quotes.mts#L203) · [`apps/server/src/trader/market-quotes.mts`](apps/server/src/trader/market-quotes.mts#L72)
+- Uniswap v4 Developer Feedback: [`FEEDBACK.md`](FEEDBACK.md)
+
+### ENSv2 & Machine-Readable Discovery
+- Sepolia On-Chain ENSv2 Resolver & HCS-14 Agent Directory: [`apps/server/src/identity/agent-directory.mts`](apps/server/src/identity/agent-directory.mts#L81-L228)
+- Scoped Resolver Verification (`EACUnauthorizedAccountRoles`): [`apps/server/src/identity/publish-ens-subnames.mts`](apps/server/src/identity/publish-ens-subnames.mts#L149-L173)
+- Agent Discovery File (`/llms.txt`): [`apps/server/src/http.mts`](apps/server/src/http.mts#L260)
+
+### Operator Admin Panel & Live Limits
+- Runtime Pause/Resume & Per-Action/Daily Limits Store: [`apps/server/src/persistence/postgres-treasury-store.mts`](apps/server/src/persistence/postgres-treasury-store.mts#L138-L534)
+- Owner Trader Control Routes (`GET /owner/trader`, `POST /owner/trader/pause`, `PATCH /owner/trader/limits`): [`apps/server/src/http/research-routes.mts`](apps/server/src/http/research-routes.mts#L155-L180)
+- Admin React Control UI & Public Whale/X Watch UI: [`apps/web/src/admin.tsx`](apps/web/src/admin.tsx) · [`apps/web/src/live.tsx`](apps/web/src/live.tsx)
+
+---
+
+## Testnet Revenue & Cost Accounting Transparency
+
+All revenue and spending to date occur exclusively on test networks (**Hedera Testnet** and **Ethereum Sepolia**) and are separated by role so team transfers are never misclassified as customer revenue:
+- **External Customer x402 Signal Purchase:** Buyer account `0.0.11734880` settled `50,000` `0.0.429274` (`0.05 test USDC`) to Research in tx [`0.0.7162784@1796516964.078578597`](https://hashscan.io/testnet/transaction/0.0.7162784-1796516964-078578597) ([`docs/research-submission-evidence.md`](docs/research-submission-evidence.md#L29)).
+- **Autonomous Internal x402 + Swap Flow:** Trader (`0.0.11754702`) purchased research from Research (`0.0.11754703`) for `50,000` USDC base units ([`0.0.11754702-1796528598-509601888`](https://hashscan.io/testnet/transaction/0.0.11754702-1796528598-509601888)) and swapped `1,000` USDC base units into `1,941,511` WHBAR base units ([`0.0.11754702-1796528663-152710710`](https://hashscan.io/testnet/transaction/0.0.11754702-1796528663-152710710)).
+- **Inference & Gas Costs:** Rhizo testnet inference (`nvidia/nemotron-3.5-bolt`) settled `0.29813910 HBAR` across 5 x402 requests; Ethereum Sepolia hook deploy, liquidity mint, and swaps consumed `~0.001762 Sepolia ETH` across blocks `12280394–12280419`. No off-chain commercial revenue or mainnet profit is claimed.
+
+---
+
+## Local Setup & Verification
+
+```sh
+pnpm install --frozen-lockfile
+pnpm test
+pnpm lint
+pnpm --filter @kantora/web build
+
+# Simulate CREATE2 hook mining + pool parameters (zero RPC writes)
+node scripts/deploy-uniswap-hook.mjs --dry-run
+
+# Simulate full Uniswap v4 quote guard + UniversalRouter swap against live Sepolia
+node scripts/run-uniswap-v4-trade.mjs --dry-run
+```
+
+Environment configuration is documented in [`.env.example`](.env.example). Secrets stay outside version control.
+
+---
+
+## AI Tools Disclosure
+
+This repository was developed by the Kantora team with assistance from AI coding agents (Claude / Codex / Gemini agents) for architecture drafting, TypeScript/Solidity implementation, test scaffolding, and verification workflows under human review.

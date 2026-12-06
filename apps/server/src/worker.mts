@@ -21,6 +21,8 @@ export interface KantoraWorker {
   stop(): void;
   runCycle(): Promise<WorkerSnapshot>;
   getSnapshot(): WorkerSnapshot;
+  setPaused(paused: boolean): void;
+  isPaused(): boolean;
 }
 
 export function createKantoraWorker(options: {
@@ -38,10 +40,11 @@ export function createKantoraWorker(options: {
 
   let timer: ReturnType<typeof setInterval> | null = null;
   let inFlight = false;
+  let paused = options.operatorPaused;
 
   const snapshot: WorkerSnapshot = {
     running: false,
-    paused: options.operatorPaused,
+    paused,
     pollIntervalMs: options.pollIntervalMs,
     cycleCount: 0,
     lastCycleStartedAt: null,
@@ -56,6 +59,8 @@ export function createKantoraWorker(options: {
     }
     inFlight = true;
     const now = new Date();
+    const cyclePaused = paused;
+    snapshot.paused = cyclePaused;
     snapshot.lastCycleStartedAt = now.toISOString();
 
     try {
@@ -64,13 +69,13 @@ export function createKantoraWorker(options: {
         moduleStatuses[mod.name] = await mod.tick({
           pool: options.pool,
           manifest: options.manifest,
-          operatorPaused: options.operatorPaused,
+          operatorPaused: cyclePaused,
           now,
         });
       }
 
       const completedAt = new Date().toISOString();
-      const cycleStatus = options.operatorPaused ? 'paused' : 'ok';
+      const cycleStatus = cyclePaused ? 'paused' : 'ok';
 
       await options.pool.query(
         `INSERT INTO worker_cycles (started_at, completed_at, status, modules_json)
@@ -113,12 +118,22 @@ export function createKantoraWorker(options: {
     }
   }
 
+  function setPaused(nextPaused: boolean): void {
+    paused = nextPaused;
+    snapshot.paused = nextPaused;
+  }
+
+  function isPaused(): boolean {
+    return paused;
+  }
+
   function getSnapshot(): WorkerSnapshot {
     return {
       ...snapshot,
+      paused,
       modules: { ...snapshot.modules },
     };
   }
 
-  return { start, stop, runCycle, getSnapshot };
+  return { start, stop, runCycle, getSnapshot, setPaused, isPaused };
 }

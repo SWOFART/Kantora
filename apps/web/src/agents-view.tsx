@@ -141,6 +141,38 @@ export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
 
   return (
     <div className="stack">
+      <section className="source-setup" aria-label="Agent coordination and on-chain enforcement">
+        <div className="setup-panel agent-search-panel">
+          <strong>Agent Coordination &amp; On-Chain Enforcement</strong>
+          <p className="policy-muted">
+            <strong>research.kantora.eth</strong> sells Ed25519-signed signals over x402 on Hedera Testnet
+            {' → '}
+            <strong>trader.kantora.eth</strong> compares Uniswap v4 and SaucerSwap V2 quotes and executes bounded trades
+            {' → '}
+            <strong>treasury.kantora.eth</strong> enforces PostgreSQL budgets, pause state, and on-chain EIP-191 swap permits via{' '}
+            <a
+              className="external"
+              href="https://sepolia.etherscan.io/address/0x6E7Cbc10a097f05F10FD63b4B618Dd2e852Ec080"
+              target="_blank"
+              rel="noreferrer"
+            >
+              KantoraTreasuryGateHook (0x6E7C…c080)
+              <ArrowUpRight size={14} />
+            </a>.
+          </p>
+          <div className="offer-actions">
+            <a className="external" href="/llms.txt">
+              Machine-readable /llms.txt
+              <ArrowUpRight size={14} />
+            </a>
+            <a className="external" href="#/activity/trades">
+              Trader outcomes
+              <ArrowUpRight size={14} />
+            </a>
+          </div>
+        </div>
+      </section>
+
       <section className="source-setup" aria-label="Find agent by ENS name">
         <div className="setup-panel agent-search-panel">
           <form className="agent-search" onSubmit={submit}>
