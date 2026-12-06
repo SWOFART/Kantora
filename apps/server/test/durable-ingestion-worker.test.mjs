@@ -134,7 +134,7 @@ test('isolates a failing provider while other feeds persist events, and flags de
   assert.equal(walletHealth.status, 'degraded');
   assert(!String(walletHealth.lastErrorMessage).includes('secret-token-123'));
 
-  // Advance clock beyond staleThresholdMs -> RSS transitions to stale
+  // CoinDesk uses a separate freshness window because it polls less often than wallets.
   const healthWhenStale = await buildHealthPayload({
     pool,
     worker,
@@ -143,7 +143,7 @@ test('isolates a failing provider while other feeds persist events, and flags de
     trustedSources,
     ingestionStore,
     sourceStaleThresholdMs: 180_000,
-    nowMs: () => Date.parse('2026-12-04T21:10:00.000Z'),
+    nowMs: () => Date.parse('2026-12-04T21:21:00.000Z'),
     startedAtMs: Date.parse('2026-12-04T21:00:00.000Z'),
   });
   const staleRss = healthWhenStale.ingestion.sources.find((s) => s.sourceId === rssSource.id);
@@ -183,12 +183,51 @@ test('isolates a failing provider while other feeds persist events, and flags de
   assert.equal(cycleAfterRestart1.totalInserted, 1);
   assert.equal(cycleAfterRestart1.totalDuplicates, 1);
 
-  // Second cycle after another restart resumes strictly from persisted cursor -> 0 duplicates on wallet too
+  // The next wallet poll resumes from its persisted cursor while RSS is not due.
   const cycleAfterRestart2 = await recoveredRunner.runCycle(new Date('2026-12-04T21:12:00.000Z'));
   assert.equal(seenCursors[0], null);
   assert.equal(seenCursors[1], '1733346000.000000001');
   assert.equal(cycleAfterRestart2.totalInserted, 0);
-  assert.equal(cycleAfterRestart2.totalDuplicates, 2);
+  assert.equal(cycleAfterRestart2.totalDuplicates, 1);
+});
+
+test('Research stays ready on a CoinDesk rate limit only while its last successful poll is recent', async () => {
+  const manifest = parseHederaDeploymentManifest(JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')));
+  const trustedSources = new InMemoryTrustedSourceStore();
+  const ingestionStore = new InMemoryDurableIngestionStore();
+  await bootstrapConfiguredLiveSources({
+    trustedSources,
+    enableCoinDeskRss: true,
+    coinDeskRssUrl: 'https://www.coindesk.com/arc/outboundfeeds/rss/',
+    hederaWatchAccountId: null,
+    now: '2026-12-04T21:00:00.000Z',
+  });
+  let fetchCount = 0;
+  const runner = createDurableIngestionRunner({
+    trustedSources,
+    ingestionStore,
+    async fetchImpl() {
+      fetchCount += 1;
+      return fetchCount === 1
+        ? new Response(SAMPLE_COINDESK_RSS)
+        : new Response(null, { status: 429, headers: { 'Retry-After': '1200' } });
+    },
+    logger: () => {},
+  });
+  const research = createResearchModule({ ingestionRunner: runner });
+  const pool = createFakePool(() => 1);
+  const tickAt = (time) => research.tick({
+    pool, manifest, operatorPaused: false, now: new Date(`2026-12-04T${time}Z`),
+  });
+
+  assert.equal((await tickAt('21:00:00')).state, 'ready');
+  const notDue = await tickAt('21:01:00');
+  assert.equal(notDue.details.polledSources, 0);
+  const limited = await tickAt('21:05:00');
+  assert.equal(limited.state, 'ready');
+  assert.equal(limited.details.degradedSources, 1);
+  assert.equal((await tickAt('21:16:00')).state, 'degraded');
+  assert.equal(fetchCount, 2);
 });
 
 test('worker skips polling paused sources (enabled: false) and resumes when re-enabled', async () => {

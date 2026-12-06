@@ -43,7 +43,7 @@ export function createResearchModule(options: ResearchModuleOptions = {}): Runti
       let state: ModuleStatus['state'] = 'ready';
       if (context.operatorPaused) {
         state = 'paused';
-      } else if (cycleReport !== null && cycleReport.degradedCount > 0) {
+      } else if (cycleReport?.outcomes.some(outcome => !outcome.ok && !outcome.rateLimitedWithRecentData)) {
         state = 'degraded';
       }
 

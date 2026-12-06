@@ -410,7 +410,7 @@ test('CoinDesk RSS poller sends User-Agent, honors ETag 304 Not Modified, and ba
       return Promise.resolve(
         new globalThis.Response('Too Many Requests', {
           status: 429,
-          headers: { 'retry-after': '90' },
+          headers: { 'retry-after': '1200' },
         }),
       );
     }
@@ -430,11 +430,22 @@ test('CoinDesk RSS poller sends User-Agent, honors ETag 304 Not Modified, and ba
   assert.match(seenHeaders[0]?.userAgent ?? '', /KantoraResearchBot/);
   assert.equal(seenHeaders[0]?.ifNoneMatch, null);
 
-  // 2. Next poll sends If-None-Match and treats 304 as healthy without losing cursor.
-  const second = await pollCoinDeskRssSource({
+  const notDue = await pollCoinDeskRssSource({
     source,
     store,
     observedAt: '2026-12-05T10:02:00Z',
+    fetchImpl,
+    cache,
+  });
+  assert.equal(notDue.notDue, true);
+  assert.equal(callCount, 1);
+  assert.equal((await store.getSourceHealth(source.id))?.lastSuccessAt, '2026-12-05T10:01:00Z');
+
+  // 2. A due poll sends If-None-Match and treats 304 as healthy without losing the cursor.
+  const second = await pollCoinDeskRssSource({
+    source,
+    store,
+    observedAt: '2026-12-05T10:06:00Z',
     fetchImpl,
     cache,
   });
@@ -442,37 +453,41 @@ test('CoinDesk RSS poller sends User-Agent, honors ETag 304 Not Modified, and ba
   assert.equal(seenHeaders[1]?.ifNoneMatch, '"coindesk-v1"');
   assert.equal(await store.getCursor(source.id), '2026-12-05T10:00:00.000Z');
 
-  // 3. HTTP 429 with Retry-After: 90 marks backoff until 10:04:30Z.
+  // 3. A rate limit preserves the previous successful read and the real source error.
   const rateLimited = await pollCoinDeskRssSource({
     source,
     store,
-    observedAt: '2026-12-05T10:03:00Z',
+    observedAt: '2026-12-05T10:11:00Z',
     fetchImpl,
     cache,
   });
   assert.equal(rateLimited.ok, false);
+  assert.equal(rateLimited.rateLimitedWithRecentData, true);
+  assert.equal((await store.getSourceHealth(source.id))?.status, 'degraded');
   assert.equal(callCount, 3);
 
-  // 4. Poll during backoff window skips network call instead of extending 429 ban.
+  // 4. Once the cached data is old, the source contributes to module degradation again.
   const skipped = await pollCoinDeskRssSource({
     source,
     store,
-    observedAt: '2026-12-05T10:04:00Z',
+    observedAt: '2026-12-05T10:27:00Z',
     fetchImpl,
     cache,
   });
   assert.equal(skipped.ok, false);
-  assert.match(skipped.errorMessage ?? '', /backing off until 2026-12-05T10:04:30\.000Z/);
+  assert.equal(skipped.rateLimitedWithRecentData, undefined);
+  assert.match(skipped.errorMessage ?? '', /backing off until 2026-12-05T10:31:00\.000Z/);
   assert.equal(callCount, 3);
 
   // 5. After backoff expires, polling resumes and recovers to healthy.
   const recovered = await pollCoinDeskRssSource({
     source,
     store,
-    observedAt: '2026-12-05T10:05:00Z',
+    observedAt: '2026-12-05T10:31:00Z',
     fetchImpl,
     cache,
   });
   assert.equal(recovered.ok, true);
+  assert.equal((await store.getSourceHealth(source.id))?.status, 'healthy');
   assert.equal(callCount, 4);
 });

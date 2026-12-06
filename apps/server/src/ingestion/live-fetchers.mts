@@ -41,14 +41,15 @@ export const DEFAULT_COINDESK_RSS_URL = 'https://www.coindesk.com/arc/outboundfe
 export const DEFAULT_HEDERA_TESTNET_MIRROR_URL = 'https://testnet.mirrornode.hedera.com';
 export const DEFAULT_RSS_USER_AGENT = 'KantoraResearchBot/0.1 (+https://kantora.kapustazh.dev)';
 
-const MIN_RATE_LIMIT_BACKOFF_MS = 30_000;
-const DEFAULT_RATE_LIMIT_BACKOFF_MS = 120_000;
-const MAX_RATE_LIMIT_BACKOFF_MS = 300_000;
+const RSS_RATE_LIMIT_BACKOFF_MS = 5 * 60_000;
+const COINDESK_RSS_POLL_INTERVAL_MS = 5 * 60_000;
+export const COINDESK_RSS_FRESHNESS_MS = 15 * 60_000;
 const INITIAL_WALLET_LOOKBACK_SECONDS = 86_400n;
 
 export interface CoinDeskRssCacheEntry {
   etag?: string;
   lastModified?: string;
+  nextPollAtMs?: number;
   backoffUntilMs?: number;
 }
 
@@ -80,6 +81,8 @@ export interface HederaMirrorClient {
 export interface SourcePollOutcome {
   sourceId: string;
   ok: boolean;
+  notDue?: true;
+  rateLimitedWithRecentData?: true;
   persisted?: PersistBatchResult;
   directTokenPosts?: readonly DirectXTokenPost[];
   postsReturnedBeforeFilter?: number;
@@ -100,24 +103,20 @@ export function normalizeHederaMirrorTxId(txId: string): string {
 
 function parseRetryAfterMs(headerValue: string | null, nowMs: number): number {
   if (headerValue === null || headerValue.trim().length === 0) {
-    return DEFAULT_RATE_LIMIT_BACKOFF_MS;
+    return RSS_RATE_LIMIT_BACKOFF_MS;
   }
   const trimmed = headerValue.trim();
   if (/^\d+$/.test(trimmed)) {
     const seconds = Number.parseInt(trimmed, 10);
-    return Math.min(
-      MAX_RATE_LIMIT_BACKOFF_MS,
-      Math.max(MIN_RATE_LIMIT_BACKOFF_MS, seconds * 1000),
-    );
+    if (Number.isFinite(seconds * 1000)) {
+      return Math.max(RSS_RATE_LIMIT_BACKOFF_MS, seconds * 1000);
+    }
   }
   const parsedDateMs = Date.parse(trimmed);
   if (!Number.isNaN(parsedDateMs)) {
-    return Math.min(
-      MAX_RATE_LIMIT_BACKOFF_MS,
-      Math.max(MIN_RATE_LIMIT_BACKOFF_MS, parsedDateMs - nowMs),
-    );
+    return Math.max(RSS_RATE_LIMIT_BACKOFF_MS, parsedDateMs - nowMs);
   }
-  return DEFAULT_RATE_LIMIT_BACKOFF_MS;
+  return RSS_RATE_LIMIT_BACKOFF_MS;
 }
 
 export async function fetchCoinDeskRssConditional(options: {
@@ -298,10 +297,26 @@ export async function pollCoinDeskRssSource(options: {
       : readIsoUtcTimestamp(options.observedAt, 'options.observedAt');
   const nowMs = Date.parse(nowIso);
   const cached = options.cache?.get(options.source.id);
+  const isCoinDesk = options.source.provider === 'coindesk_rss';
+
+  function rateLimited(errorMessage: string, lastSuccessAt: string | null | undefined): SourcePollOutcome {
+    const hasRecentData = isCoinDesk && lastSuccessAt != null
+      && nowMs - Date.parse(lastSuccessAt) <= COINDESK_RSS_FRESHNESS_MS;
+    return {
+      sourceId: options.source.id,
+      ok: false,
+      errorMessage,
+      ...(hasRecentData ? { rateLimitedWithRecentData: true } : {}),
+    };
+  }
 
   if (cached?.backoffUntilMs !== undefined && nowMs < cached.backoffUntilMs) {
     const errorMessage = `CoinDesk RSS HTTP 429 (backing off until ${new Date(cached.backoffUntilMs).toISOString()})`;
-    return { sourceId: options.source.id, ok: false, errorMessage };
+    const health = await options.store.getSourceHealth(options.source.id);
+    return rateLimited(errorMessage, health?.lastSuccessAt);
+  }
+  if (cached?.nextPollAtMs !== undefined && nowMs < cached.nextPollAtMs) {
+    return { sourceId: options.source.id, ok: true, notDue: true };
   }
 
   try {
@@ -313,35 +328,26 @@ export async function pollCoinDeskRssSource(options: {
       ...(cached?.lastModified === undefined ? {} : { lastModified: cached.lastModified }),
     });
 
-    options.cache?.set(options.source.id, {
-      ...(fetched.etag === undefined ? {} : { etag: fetched.etag }),
-      ...(fetched.lastModified === undefined ? {} : { lastModified: fetched.lastModified }),
-    });
-
-    if (fetched.notModified) {
-      const existingCursor = await options.store.getCursor(options.source.id);
-      const persisted = await options.store.persistEventsWithCursor({
-        sourceId: options.source.id,
-        cursor: existingCursor,
-        events: [],
-        completedAt: nowIso,
-      });
-      return { sourceId: options.source.id, ok: true, persisted };
-    }
-
-    const ingested = await ingestCoinDeskRss({
-      feedXml: fetched.xml ?? '',
-      sourceId: options.source.id,
-      dataSource: options.source.dataSource,
-      observedAt: nowIso,
-      provider: options.source.provider,
-      ...(options.resolveAsset === undefined ? {} : { resolveAsset: options.resolveAsset }),
-    });
+    const ingested = fetched.notModified
+      ? { cursor: await options.store.getCursor(options.source.id), events: [] }
+      : await ingestCoinDeskRss({
+          feedXml: fetched.xml ?? '',
+          sourceId: options.source.id,
+          dataSource: options.source.dataSource,
+          observedAt: nowIso,
+          provider: options.source.provider,
+          ...(options.resolveAsset === undefined ? {} : { resolveAsset: options.resolveAsset }),
+        });
     const persisted = await options.store.persistEventsWithCursor({
       sourceId: options.source.id,
       cursor: ingested.cursor,
       events: ingested.events,
       completedAt: nowIso,
+    });
+    options.cache?.set(options.source.id, {
+      etag: fetched.etag,
+      lastModified: fetched.lastModified,
+      ...(isCoinDesk ? { nextPollAtMs: nowMs + COINDESK_RSS_POLL_INTERVAL_MS } : {}),
     });
     return { sourceId: options.source.id, ok: true, persisted };
   } catch (error) {
@@ -350,14 +356,17 @@ export async function pollCoinDeskRssSource(options: {
       options.cache?.set(options.source.id, {
         ...(cached?.etag === undefined ? {} : { etag: cached.etag }),
         ...(cached?.lastModified === undefined ? {} : { lastModified: cached.lastModified }),
-        backoffUntilMs: nowMs + error.retryAfterMs,
+        backoffUntilMs: Math.min(nowMs + error.retryAfterMs, 8.64e15),
       });
     }
-    await options.store.recordSourceFailure({
+    const health = await options.store.recordSourceFailure({
       sourceId: options.source.id,
       failedAt: nowIso,
       errorMessage,
     });
+    if (error instanceof RssRateLimitError) {
+      return rateLimited(errorMessage, health.lastSuccessAt);
+    }
     return { sourceId: options.source.id, ok: false, errorMessage };
   }
 }
