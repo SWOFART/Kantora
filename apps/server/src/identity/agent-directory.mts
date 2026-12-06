@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { Contract, FetchRequest, Interface, JsonRpcProvider, ZeroAddress, dnsEncode, isError, namehash } from 'ethers';
+import { Contract, FetchRequest, Interface, JsonRpcProvider, ZeroAddress, dnsEncode, isAddress, isError, namehash } from 'ethers';
 import {
   AGENT_IDENTITY_SCHEMA_VERSION,
   SEPOLIA_CHAIN_ID,
@@ -18,10 +18,14 @@ import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-man
 export const DEFAULT_SEPOLIA_ENS_RPC_URL = 'https://ethereum-sepolia-rpc.publicnode.com';
 
 export const SEPOLIA_UNIVERSAL_RESOLVER = '0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe';
+export const ENS_ETH_COIN_TYPE = 60;
+export const ENS_SEPOLIA_COIN_TYPE = 0x80000000 + SEPOLIA_CHAIN_ID;
+export const ENS_HEDERA_TESTNET_COIN_TYPE = 0x80000000 + 296;
 const SEPOLIA_UNIVERSAL_HELPER = '0xd453e5bdb62cc3bea84341b1e306319c8ffd7dfe';
 
 const RECORDS = new Interface([
   'function addr(bytes32 node) view returns (address)',
+  'function addr(bytes32 node, uint256 coinType) view returns (bytes)',
   'function text(bytes32 node, string key) view returns (string)',
 ]);
 
@@ -30,6 +34,8 @@ export interface OnchainEnsLookupResult {
   resolverAddress: string | null;
   ownerAddress: string | null;
   resolvedEvmAddress: string | null;
+  resolvedHederaEvmAddress?: string | null;
+  resolvedSepoliaEvmAddress?: string | null;
   texts: Partial<Record<string, string>>;
 }
 
@@ -96,7 +102,7 @@ export function createSepoliaEnsReader(options: {
     async lookup(ensName: string): Promise<OnchainEnsLookupResult> {
       const node = namehash(ensName);
       const name = dnsEncode(ensName);
-      const read = async (method: 'text' | 'addr', args: string[]): Promise<[string, string] | null> => {
+      const read = async (method: string, args: readonly (string | number)[]): Promise<[string, string] | null> => {
         try {
           const result = await resolve(name, RECORDS.encodeFunctionData(method, args)) as [string, string];
           const [data, resolver] = result;
@@ -111,9 +117,11 @@ export function createSepoliaEnsReader(options: {
           throw error;
         }
       };
-      const [ownerAddress, address, ...textRecords] = await Promise.all([
+      const [ownerAddress, address, hederaAddress, sepoliaAddress, ...textRecords] = await Promise.all([
         owner(name) as Promise<string>,
-        read('addr', [node]),
+        read('addr(bytes32)', [node]),
+        read('addr(bytes32,uint256)', [node, ENS_HEDERA_TESTNET_COIN_TYPE]),
+        read('addr(bytes32,uint256)', [node, ENS_SEPOLIA_COIN_TYPE]),
         ...ONCHAIN_TEXT_KEYS.map((key) => read('text', [node, key])),
       ]);
       const texts: OnchainEnsLookupResult['texts'] = {};
@@ -123,15 +131,20 @@ export function createSepoliaEnsReader(options: {
           texts[key] = value;
         }
       }
-      const resolvedEvmAddress = address !== null && address[0] !== ZeroAddress
-        ? address[0].toLowerCase()
-        : null;
+      const normalizeAddress = (record: [string, string] | null): string | null =>
+        record !== null && isAddress(record[0]) && record[0] !== ZeroAddress ? record[0].toLowerCase() : null;
+      const resolvedEvmAddress = normalizeAddress(address);
+      const resolvedHederaEvmAddress = normalizeAddress(hederaAddress);
+      const resolvedSepoliaEvmAddress = normalizeAddress(sepoliaAddress);
       const resolverAddress = address?.[1] ?? textRecords.find((value) => value !== null)?.[1];
       return {
-        found: resolvedEvmAddress !== null || Object.keys(texts).length > 0,
+        found: resolvedEvmAddress !== null || resolvedHederaEvmAddress !== null ||
+          resolvedSepoliaEvmAddress !== null || Object.keys(texts).length > 0,
         resolverAddress: resolverAddress?.toLowerCase() ?? null,
         ownerAddress: ownerAddress === ZeroAddress ? null : ownerAddress.toLowerCase(),
         resolvedEvmAddress,
+        resolvedHederaEvmAddress,
+        resolvedSepoliaEvmAddress,
         texts,
       };
     },
@@ -249,7 +262,7 @@ export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirec
     const boundAccountId = onchain?.texts['kantora.hedera.account'] ?? roleAccount.accountId;
     const boundEvmAddress = role === 'orchestrator'
       ? roleAccount.evmAddress
-      : onchain?.resolvedEvmAddress ?? roleAccount.evmAddress;
+      : onchain?.resolvedHederaEvmAddress ?? onchain?.resolvedEvmAddress ?? roleAccount.evmAddress;
     const paymentNetwork = `hedera:${options.manifest.network}`;
     const payment = parseOnchainPayment(onchain?.texts['kantora.payment'], paymentNetwork);
     const uaid =

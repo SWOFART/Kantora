@@ -8,6 +8,9 @@ import {
 import { loadServerConfig } from '../config.mts';
 import {
   DEFAULT_SEPOLIA_ENS_RPC_URL,
+  ENS_ETH_COIN_TYPE,
+  ENS_HEDERA_TESTNET_COIN_TYPE,
+  ENS_SEPOLIA_COIN_TYPE,
   createAgentDirectory,
   createSepoliaEnsProvider,
   createSepoliaEnsReader,
@@ -54,6 +57,7 @@ async function main(): Promise<void> {
   const dryRun = process.argv.includes('--dry-run');
   const prepare = process.argv.includes('--prepare');
   const verify = process.argv.includes('--verify');
+  const addressesOnly = process.argv.includes('--addresses-only');
   const config = loadServerConfig(REPO_ROOT);
   const directoryConfig = loadAgentIdentityDirectoryFromPath(
     resolve(REPO_ROOT, 'deployments/agent-identities.json'),
@@ -80,12 +84,15 @@ async function main(): Promise<void> {
     ensName: agent.ensName,
     role: agent.role,
     node: namehash(agent.ensName),
-    records: Object.fromEntries(buildTextRecords(agent)),
+    records: addressesOnly ? {} : Object.fromEntries(buildTextRecords(agent)),
     // The parent address is the owner’s ENS profile address.
     evmAddressBinding: agent.ensName === directory.rootDomain ? null : agent.bindings.evmAddress,
+    sepoliaWalletAddress: agent.ensName === directory.rootDomain ? null :
+      directoryConfig.agents.find((entry) => `${entry.subnameLabel}.${directory.rootDomain}` === agent.ensName)
+        ?.sepoliaWalletAddress ?? null,
     scopedUpdater: agent.updatePermissions.scopedUpdater,
     allowedKeys: agent.updatePermissions.allowedKeys,
-  }));
+  })).filter((agent) => !addressesOnly || agent.sepoliaWalletAddress !== null);
 
   if (dryRun) {
     console.log(
@@ -131,19 +138,27 @@ async function main(): Promise<void> {
     const calls = changedKeys.map((key) => RESOLVER_WRITE.encodeFunctionData('setText', [
       name, key, agent.records[key],
     ]));
-    const evmAddress = agent.evmAddressBinding;
-    const addressChanged = evmAddress !== null &&
-      current.resolvedEvmAddress !== evmAddress.toLowerCase();
-    if (addressChanged) {
-      calls.push(RESOLVER_WRITE.encodeFunctionData('setAddress', [name, 60, evmAddress]));
+    const addressRecords = agent.sepoliaWalletAddress === null
+      ? [[ENS_ETH_COIN_TYPE, agent.evmAddressBinding, current.resolvedEvmAddress] as const]
+      : [
+          [ENS_HEDERA_TESTNET_COIN_TYPE, agent.evmAddressBinding, current.resolvedHederaEvmAddress] as const,
+          [ENS_SEPOLIA_COIN_TYPE, agent.sepoliaWalletAddress, current.resolvedSepoliaEvmAddress] as const,
+          [ENS_ETH_COIN_TYPE, agent.sepoliaWalletAddress, current.resolvedEvmAddress] as const,
+        ];
+    const addressChanges = addressRecords
+      .filter(([, desired, actual]) => desired !== null && desired.toLowerCase() !== actual?.toLowerCase())
+      .map(([coinType, address]) => ({ coinType, address }));
+    for (const { coinType, address } of addressChanges) {
+      calls.push(RESOLVER_WRITE.encodeFunctionData('setAddress', [name, coinType, address]));
     }
+    const addressChanged = addressChanges.length > 0;
 
     const transaction = calls.length === 0 ? null : {
       from: actorAddress,
       to: current.resolverAddress,
       data: RESOLVER_WRITE.encodeFunctionData('multicall', [calls]),
     };
-    return { ensName: agent.ensName, resolverAddress: current.resolverAddress, changedKeys, addressChanged, calls, transaction };
+    return { ensName: agent.ensName, resolverAddress: current.resolverAddress, changedKeys, addressChanged, addressChanges, calls, transaction };
   }));
 
   if (verify) {

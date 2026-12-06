@@ -72,12 +72,14 @@ test('GET /agents and GET /agents/{ensName} handle resolved, on-chain, missing, 
           found: true,
           resolverAddress: '0x8fade66b79cc9f707ab26799354482eb93a5b7dd',
           ownerAddress: '0x1111111111111111111111111111111111111111',
-          resolvedEvmAddress: '0x3333333333333333333333333333333333333333',
+          resolvedEvmAddress: '0xdfc925b3d2f5cc71896351b5442cd98c633badbf',
+          resolvedSepoliaEvmAddress: '0xdfc925b3d2f5cc71896351b5442cd98c633badbf',
+          resolvedHederaEvmAddress: '0x0000000000000000000000000000000000b35cce',
           texts: {
             url: 'https://kantora.ikodo.dev',
             'kantora.role': 'trader',
             'kantora.hcs14': REGISTERED_TRADER_UAID,
-            'kantora.hedera.account': '0.0.777888',
+            'kantora.hedera.account': '0.0.11754702',
             'kantora.payment': JSON.stringify({
               protocol: 'x402', network: 'hedera:testnet', asset: '0.0.123', priceBaseUnits: '42',
             }),
@@ -123,11 +125,11 @@ test('GET /agents and GET /agents/{ensName} handle resolved, on-chain, missing, 
     assert.equal(onchainRes.status, 200);
     const onchainBody = await onchainRes.json();
     assert.equal(onchainBody.resolutionSource, 'sepolia_ens_onchain');
-    assert.equal(onchainBody.bindings.accountId, '0.0.777888');
-    assert.equal(onchainBody.bindings.verified, false);
+    assert.equal(onchainBody.bindings.accountId, '0.0.11754702');
+    assert.equal(onchainBody.bindings.verified, true);
     assert.equal(onchainBody.paymentPreferences.asset, '0.0.123');
     assert.equal(onchainBody.paymentPreferences.priceBaseUnits, '42');
-    assert.equal(onchainBody.bindings.evmAddress, '0x3333333333333333333333333333333333333333');
+    assert.equal(onchainBody.bindings.evmAddress, '0x0000000000000000000000000000000000b35cce');
     assert.equal(onchainBody.hcs14.topicId, '0.0.555333');
     assert.equal(onchainBody.hcs14.sequenceNumber, '12');
     assert.equal(onchainBody.hcs14.resolutionStatus, 'published_onchain');
