@@ -19,6 +19,7 @@ import {
 } from '../ingestion/trusted-sources.mts';
 import type { ResearchKeyRing } from '../research/signer.mts';
 import type { ResearchX402Service } from '../research/x402-service.mts';
+import type { OwnerSessions } from './owner-auth.mts';
 
 export interface ResearchHttpDependencies {
   trustedSources: TrustedSourceStore;
@@ -35,6 +36,7 @@ export interface ResearchHttpDependencies {
     auth: SourceAuthContext,
   ) => Promise<{ status: number; body: unknown }>;
   createTopUp?: (body: unknown) => Promise<unknown>;
+  ownerSessions?: OwnerSessions;
   resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
 }
 
@@ -101,8 +103,21 @@ export function createResearchHttpHandler(
     const method = request.method.toUpperCase();
 
     try {
+      if (pathname === '/owner/session' && deps.ownerSessions !== undefined) {
+        if (method === 'GET') {
+          await requireOwner(request);
+          return jsonResponse(200, { role: 'owner' });
+        }
+        if (method === 'POST') {
+          const body = await parseJsonBody(request);
+          return deps.ownerSessions.signIn(request, body.password);
+        }
+        if (method === 'DELETE') return deps.ownerSessions.signOut(request);
+      }
+
       const purchasePolicy = /^\/sources\/x\/([1-9]\d{0,24})\/purchase-policy$/.exec(pathname);
       if (method === 'GET' && purchasePolicy !== null && deps.getDirectPolicy !== undefined) {
+        await requireOwner(request);
         const authorId = purchasePolicy[1];
         const liveSource = await deps.trustedSources.getSource(`src:x:live:${authorId}`);
         const source =
@@ -322,7 +337,10 @@ export function createResearchHttpHandler(
             message: 'Research x402 service is not configured on this deployment',
           });
         }
-        return jsonResponse(200, { offers: deps.x402Service.listOffers() });
+        return jsonResponse(200, {
+          offers: deps.x402Service.listOffers(),
+          x402Version: deps.x402Service.hasFacilitator ? 2 : null,
+        });
       }
 
       if (method === 'GET' && pathname.startsWith('/research/offers/')) {
@@ -435,15 +453,15 @@ export function createResearchHttpHandler(
               } satisfies ResearchSignalPurchaseRequest, { authorizeBuyer });
 
         if (result.status === 402) {
+          if (result.paymentRequiredHeader !== undefined) {
+            return jsonResponse(402, result, { 'payment-required': result.paymentRequiredHeader });
+          }
           return jsonResponse(402, result, {
             'x-payment-protocol': 'x402',
             'x-payment-network': result.offer.network,
             'x-payment-asset': result.offer.paymentAsset,
             'x-payment-amount': result.offer.priceBaseUnits,
             'x-payment-recipient': result.offer.recipient,
-            ...(result.paymentRequiredHeader === undefined
-              ? {}
-              : { 'payment-required': result.paymentRequiredHeader }),
           });
         }
         if (result.status === 200) {

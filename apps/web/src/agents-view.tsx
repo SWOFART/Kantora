@@ -52,6 +52,14 @@ interface LookupOutcome extends Partial<Omit<AgentIdentity, 'status'>> {
   expiredAt?: string
 }
 
+function AgentPayment({preferences}: {preferences: NonNullable<AgentIdentity['paymentPreferences']>}) {
+  return <>
+    <div><dt>x402 price</dt><dd>{preferences.priceBaseUnits} base units ({preferences.asset})</dd></div>
+    {preferences.recipientAccountId && <div><dt>Payment recipient</dt><dd>{preferences.recipientAccountId}</dd></div>}
+    <div><dt>Research</dt><dd><a href="#/research">Browse signal offers</a></dd></div>
+  </>
+}
+
 export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
   const [directory, setDirectory] = useState<DirectoryResponse | undefined>()
   const [dirLoading, setDirLoading] = useState(true)
@@ -237,18 +245,7 @@ export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
                       </dd>
                     </div>
                   )}
-                  {lookupOutcome.paymentPreferences && (
-                    <div>
-                      <dt>x402 pricing</dt>
-                      <dd>
-                        {lookupOutcome.paymentPreferences.priceBaseUnits} base units (
-                        {lookupOutcome.paymentPreferences.asset})
-                        {lookupOutcome.paymentPreferences.recipientAccountId
-                          ? ` · recipient ${lookupOutcome.paymentPreferences.recipientAccountId}`
-                          : ''}
-                      </dd>
-                    </div>
-                  )}
+                  {lookupOutcome.paymentPreferences && <AgentPayment preferences={lookupOutcome.paymentPreferences}/>}
                   {lookupOutcome.capabilities && lookupOutcome.capabilities.length > 0 && (
                     <div>
                       <dt>Capabilities</dt>
@@ -346,18 +343,7 @@ export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
                     </dd>
                   </div>
                 )}
-                {agent.paymentPreferences && (
-                  <div>
-                    <dt>x402 pricing</dt>
-                    <dd>
-                      {agent.paymentPreferences.priceBaseUnits} base units (
-                      {agent.paymentPreferences.asset})
-                      {agent.paymentPreferences.recipientAccountId
-                        ? ` · recipient ${agent.paymentPreferences.recipientAccountId}`
-                        : ''}
-                    </dd>
-                  </div>
-                )}
+                {agent.paymentPreferences && <AgentPayment preferences={agent.paymentPreferences}/>}
                 {agent.capabilities && agent.capabilities.length > 0 && (
                   <div>
                     <dt>Capabilities</dt>

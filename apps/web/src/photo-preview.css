@@ -105,3 +105,10 @@
 @media (prefers-reduced-motion: reduce) {
   [data-experiment=photo] .photo-home .watch-card { transition: none; }
 }
+
+[data-experiment=photo] .about-home.photo-home {
+  grid-template-columns: minmax(0, 1fr);
+  --muted: #e7e7e7;
+  --line: #ffffff65;
+}
+[data-experiment=photo] .about-home.photo-home h1 { max-width: none; margin-bottom: 20px; }

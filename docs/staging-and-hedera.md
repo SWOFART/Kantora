@@ -2,15 +2,15 @@
 
 ## Staging endpoints
 
-- **Public HTTPS staging URL:** `https://kantora.ikodo.dev`
-- **Design comparison:** `https://kantora.ikodo.dev/design-review.html`. The built web app and comparison load at the same origin as the API. Existing API routes such as `/health` remain available. The web app uses their `/api/` aliases.
+- **Public HTTPS staging URL:** `https://kantora.kapustazh.dev`
+- **Design comparison:** `https://kantora.kapustazh.dev/design-review.html`. The built web app and comparison load at the same origin as the API. Existing API routes such as `/health` remain available. The web app uses their `/api/` aliases.
 - **Health check (read-only, unauthenticated):**
   ```sh
-  curl -fsS https://kantora.ikodo.dev/health
+  curl -fsS https://kantora.kapustazh.dev/health
   ```
 - **Public Hedera deployment manifest (zero private keys):**
   ```sh
-  curl -fsS https://kantora.ikodo.dev/manifest
+  curl -fsS https://kantora.kapustazh.dev/manifest
   ```
 
 ### Events, decisions, and trusted sources
@@ -20,10 +20,8 @@ The public API serves live records through `GET /events`, `GET /events/{id}`,
 Decision reads expose status and the skip reason or action. Paid research and
 settlement payloads stay in the internal record.
 
-Set `KANTORA_OWNER_API_TOKEN` through staging secrets to enable source changes.
-Send it as a bearer token for `POST /sources/x`, `POST /sources/wallet`,
-`POST /sources/feed`, and `POST /sources/links`. Public requests can read
-`/sources` and `/sources/links`.
+Set `KANTORA_ADMIN_PASSWORD` through staging secrets and sign in at `/admin` to manage sources. A server restart ends active admin sessions.
+Source mutations use the admin session cookie and `X-Kantora-Admin: 1`. Public requests can read `/sources` and `/sources/links`.
 
 ## Reproducible local / staging commands
 

@@ -1,5 +1,5 @@
 import { useEffect, useState, type SyntheticEvent } from 'react'
-import { KeyRound, Lock, Pause, Play, Trash2 } from 'lucide-react'
+import { Pause, Play, Trash2 } from 'lucide-react'
 import { WaitProgress } from './progress'
 
 export interface ManagedSource {
@@ -76,103 +76,11 @@ function readErrorMessage(raw: unknown, fallback: string): string {
   return fallback
 }
 
-export function OwnerBar({
-  ownerToken,
-  onSetToken,
-}: {
-  ownerToken: string
-  onSetToken: (next: string) => void
-}) {
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [error, setError] = useState('')
-
-  function submit(event: SyntheticEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const clean = draft.trim()
-    if (!clean || /\s/.test(clean)) {
-      setError('Enter a valid owner token.')
-      return
-    }
-    setError('')
-    setDraft('')
-    setEditing(false)
-    onSetToken(clean)
-  }
-
-  return (
-    <section className="owner-bar" aria-label="Owner session">
-      <div className="owner-bar-row">
-        <span className="owner-bar-status">
-          <KeyRound size={16} aria-hidden="true" />
-          {ownerToken ? 'Owner mode active (session only)' : 'Public read-only view'}
-        </span>
-        {ownerToken ? (
-          <button
-            type="button"
-            className="plain-button"
-            onClick={() => {
-              onSetToken('')
-              setEditing(false)
-              setError('')
-            }}
-          >
-            <Lock size={15} aria-hidden="true" />
-            Lock
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="plain-button"
-            aria-expanded={editing}
-            onClick={() => {
-              setEditing((prev) => !prev)
-              setError('')
-            }}
-          >
-            <KeyRound size={15} aria-hidden="true" />
-            {editing ? 'Cancel' : 'Owner unlock'}
-          </button>
-        )}
-      </div>
-      {editing && !ownerToken && (
-        <form className="setup-form owner-bar-form" onSubmit={submit}>
-          <label>
-            Owner API token
-            <input
-              type="password"
-              value={draft}
-              onChange={(event) => {
-                setDraft(event.target.value)
-              }}
-              placeholder="Paste KANTORA_OWNER_API_TOKEN"
-              autoComplete="off"
-              required
-            />
-          </label>
-          {error && (
-            <p className="setup-error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="setup-actions">
-            <button className="solid-button" type="submit">
-              Unlock owner controls
-            </button>
-          </div>
-        </form>
-      )}
-    </section>
-  )
-}
-
 export function SourceOwnerControls({
   source,
-  ownerToken,
   onUpdated,
 }: {
   source: ManagedSource
-  ownerToken: string
   onUpdated: () => void
 }) {
   const [pending, setPending] = useState(false)
@@ -189,13 +97,13 @@ export function SourceOwnerControls({
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + ownerToken,
+          'X-Kantora-Admin': '1',
         },
         redirect: 'error',
         body: JSON.stringify({ enabled: !isEnabled }),
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Owner access required. Check your token and try again.')
+        setError('Your admin session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -219,12 +127,12 @@ export function SourceOwnerControls({
       const response = await fetch('/api/sources/' + encodeURIComponent(source.id), {
         method: 'DELETE',
         headers: {
-          Authorization: 'Bearer ' + ownerToken,
+          'X-Kantora-Admin': '1',
         },
         redirect: 'error',
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Owner access required. Check your token and try again.')
+        setError('Your admin session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -303,11 +211,9 @@ export function SourceOwnerControls({
 
 export function DirectXPolicyPanel({
   xUserId,
-  ownerToken,
   onUpdated,
 }: {
   xUserId: string
-  ownerToken: string
   onUpdated: () => void
 }) {
   const [policy, setPolicy] = useState<DirectXPolicy | undefined>()
@@ -425,14 +331,14 @@ export function DirectXPolicyPanel({
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: 'Bearer ' + ownerToken,
+            'X-Kantora-Admin': '1',
           },
           redirect: 'error',
           body: JSON.stringify(payload),
         },
       )
       if (response.status === 401 || response.status === 403) {
-        setError('Owner access required. Check your token and try again.')
+        setError('Your admin session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -463,7 +369,7 @@ export function DirectXPolicyPanel({
     <section className="policy-panel" aria-label="Direct purchase policy">
       <div className="policy-header">
         <strong>Direct X purchase policy</strong>
-        {ownerToken && !unavailable && (
+        {!unavailable && (
           <button
             type="button"
             className="plain-button"
@@ -538,7 +444,7 @@ export function DirectXPolicyPanel({
         </dl>
       )}
 
-      {editing && ownerToken && (
+      {editing && (
         <form
           className="setup-form policy-form"
           onSubmit={(event) => {
@@ -666,12 +572,10 @@ export function DirectXPolicyPanel({
 export function LinkAttributionPanel({
   xSources,
   walletSources,
-  ownerToken,
   onLinked,
 }: {
   xSources: readonly ManagedSource[]
   walletSources: readonly ManagedSource[]
-  ownerToken: string
   onLinked: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -693,7 +597,7 @@ export function LinkAttributionPanel({
     if (!walletSourceId && walletSources[0]) setWalletSourceId(walletSources[0].id)
   }, [walletSourceId, walletSources])
 
-  if (!ownerToken || xSources.length === 0 || walletSources.length === 0) {
+  if (xSources.length === 0 || walletSources.length === 0) {
     return null
   }
 
@@ -707,7 +611,7 @@ export function LinkAttributionPanel({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + ownerToken,
+          'X-Kantora-Admin': '1',
         },
         redirect: 'error',
         body: JSON.stringify({
@@ -724,7 +628,7 @@ export function LinkAttributionPanel({
         }),
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Owner access required. Check your token and try again.')
+        setError('Your admin session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -869,10 +773,8 @@ function outcomeLabel(outcome?: string): string {
 }
 
 export function ManualImportPanel({
-  ownerToken,
   onImported,
 }: {
-  ownerToken: string
   onImported: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -889,10 +791,6 @@ export function ManualImportPanel({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<ManualImportResponse | undefined>()
-
-  if (!ownerToken) {
-    return null
-  }
 
   async function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -924,13 +822,13 @@ export function ManualImportPanel({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + ownerToken,
+          'X-Kantora-Admin': '1',
         },
         redirect: 'error',
         body: JSON.stringify(payload),
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Owner access required. Check your token and try again.')
+        setError('Your admin session ended. Sign in again.')
         return
       }
       const body: unknown = await response.json().catch(() => null)
@@ -1124,7 +1022,7 @@ export function ManualImportPanel({
               <p>
                 <strong>{result.deduplicated ? 'Existing event opened' : 'Imported'}</strong> ·{' '}
                 {outcomeLabel(result.event.validationOutcome)}{' '}
-                · <a href={'#/events/' + encodeURIComponent(result.event.id)}>Open in Activity</a>
+                · <a href={'/#/events/' + encodeURIComponent(result.event.id)}>Open in Activity</a>
               </p>
               {result.event.summary && <p className="policy-muted">{result.event.summary}</p>}
             </div>

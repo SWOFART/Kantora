@@ -5,8 +5,15 @@ import type { ServerResponse } from 'node:http';
 const buildDirectory = new URL('../../../web/dist/', import.meta.url);
 const publicFiles = new Map([
   ['/', 'index.html'],
+  ['/admin', 'admin.html'],
+  ['/admin.html', 'admin.html'],
   ['/design-review.html', 'design-review.html'],
   ['/mark.svg', 'mark.svg'],
+  ['/favicon.ico', 'favicon.ico'],
+  ['/kantora-logo.png', 'kantora-logo.png'],
+  ['/brands/hedera.png', 'brands/hedera.png'],
+  ['/brands/uniswap.svg', 'brands/uniswap.svg'],
+  ['/brands/ens.svg', 'brands/ens.svg'],
   ['/kantora-watch-coast.webp', 'kantora-watch-coast.webp'],
 ]);
 const mimeTypes = new Map([
@@ -14,6 +21,8 @@ const mimeTypes = new Map([
   ['.js', 'text/javascript; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'],
   ['.svg', 'image/svg+xml'],
+  ['.ico', 'image/vnd.microsoft.icon'],
+  ['.png', 'image/png'],
   ['.webp', 'image/webp'],
 ]);
 

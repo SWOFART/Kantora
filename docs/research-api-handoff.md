@@ -27,7 +27,7 @@ This document provides Person B's handoff material for the TypeScript frontend (
 | `GET /sources/health` | Public read-only | Inspect source cursors, freshness, and degraded feeds |
 | `POST /sources/x`, `/sources/wallet`, `/sources/feed`, `/sources/links` | Owner only | Add independent sources or link attribution (`403` for public callers) |
 | `GET /research/offers`, `GET /research/offers/:offerId` | Public read-only | Inspect posted x402 signal offers (`503 RESEARCH_X402_UNAVAILABLE` until Rhizo/x402 is enabled) |
-| `POST /research/signals` | Buyer + x402 | Returns `402` challenge (with `PAYMENT-REQUIRED` + `X-Payment-*` headers), `200` signed signal + receipt (`PAYMENT-RESPONSE`), `403 BUYER_MISMATCH`, `409 PAYLOAD_MISMATCH`, or `503 RESEARCH_X402_UNAVAILABLE` |
+| `POST /research/signals` | Buyer + x402 | Returns `402` challenge (with `PAYMENT-REQUIRED` for x402 v2), `200` signed signal + receipt (`PAYMENT-RESPONSE`), `403 BUYER_MISMATCH`, `409 PAYLOAD_MISMATCH`, or `503 RESEARCH_X402_UNAVAILABLE` |
 | `GET /research/keys`, `GET /research/keys/:keyId` | Public read-only | Fetch active and historical rotated Ed25519 verification keys (`503 RESEARCH_KEYS_UNAVAILABLE` if unconfigured) |
 
 ## Staging deployment & testnet asset references
@@ -36,7 +36,7 @@ This document provides Person B's handoff material for the TypeScript frontend (
 - **Public agent discovery:** `GET https://kantora.ikodo.dev/llms.txt` and `GET https://kantora.ikodo.dev/agents/research.kantora.eth`
 - **Public deployment manifest:** `GET https://kantora.ikodo.dev/manifest` (`deployments/hedera-testnet.manifest.json`, Hedera testnet chain `296`)
 - **Published testnet tokens:** `WHBAR` (`0.0.15058`, 8 decimals), Circle testnet `USDC` (`0.0.429274`, 6 decimals)
-- **Owner authentication:** send `Authorization: Bearer $KANTORA_OWNER_API_TOKEN` for `POST /sources/*` mutations. Public callers have read-only access and receive `403` on mutations. Staging rejects `dataSource: "fixture"` on `/sources/*`.
+- **Admin authentication** uses a session cookie. Sign in through `/admin`, or send `POST /owner/session` with a JSON `password` and the `X-Kantora-Admin: 1` header. Send the session cookie and the same header on mutations. Public callers receive `403` on mutations. Staging rejects `dataSource: "fixture"` on `/sources/*`.
 
 ## Read-only external walkthrough (`curl`, no team credentials)
 
@@ -85,7 +85,7 @@ node scripts/verify-signal.mjs \
 
 ## External x402 v2 buyer flow (`@x402/hedera` + Blocky402)
 
-`POST /research/signals` implements the standard x402 v2 header handshake (`PAYMENT-REQUIRED` on HTTP `402`, `PAYMENT-SIGNATURE` on retry, and `PAYMENT-RESPONSE` on HTTP `200`) settled through Blocky402 (`https://api.testnet.blocky402.com`):
+`POST /research/signals` implements the standard x402 v2 header handshake (`PAYMENT-REQUIRED` on HTTP `402`, `PAYMENT-SIGNATURE` on retry, and `PAYMENT-RESPONSE` on HTTP `200`) settled through Blocky402 (`https://api.testnet.blocky402.com`). The payment recipient is `accepts[].payTo` in the decoded challenge. The transaction-proof flow still uses the `X-Payment-*` headers.
 
 ```sh
 # Purchase a live Research signal with an external Hedera testnet account

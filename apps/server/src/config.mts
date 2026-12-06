@@ -40,7 +40,7 @@ export interface ServerConfig {
   ethereumMainnetRpcUrl: string;
   supportedEthereumPools: readonly SupportedPoolConfig[];
   operatorPaused: boolean;
-  ownerApiToken?: string;
+  adminPassword?: string;
   manifestPath: string;
   hederaManifest: HederaDeploymentManifest;
   agentIdentitiesPath: string;
@@ -101,7 +101,6 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
 
   const host = process.env.HOST?.trim() || '0.0.0.0';
   const port = readIntEnv('PORT', 4100, 1, 65535);
-  const publicStagingUrl = process.env.PUBLIC_STAGING_URL?.trim() || 'https://kantora.ikodo.dev';
   const workerPollIntervalMs = readIntEnv('WORKER_POLL_INTERVAL_MS', 60_000, 1_000, 3_600_000);
   const defaultStaleMs = Math.max(workerPollIntervalMs * 3, 180_000);
   const sourceStaleThresholdMs = readIntEnv(
@@ -146,11 +145,12 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
       ? DEFAULT_ETHEREUM_MAINNET_POOLS
       : parseSupportedPoolsJson(supportedEthPoolsRaw);
   const operatorPaused = readBoolEnv('OPERATOR_PAUSED', false);
-  const ownerApiToken = readOptionalEnv('KANTORA_OWNER_API_TOKEN');
+  const adminPassword = readOptionalEnv('KANTORA_ADMIN_PASSWORD');
   const manifestRel =
     process.env.HEDERA_MANIFEST_PATH?.trim() || 'deployments/hedera-testnet.manifest.json';
   const manifestPath = resolve(repoRoot, manifestRel);
   const hederaManifest = loadManifestFromPath(manifestPath);
+  const publicStagingUrl = readOptionalEnv('PUBLIC_STAGING_URL') ?? hederaManifest.stagingUrl;
   const agentIdentitiesRel =
     process.env.AGENT_IDENTITIES_PATH?.trim() || 'deployments/agent-identities.json';
   const agentIdentitiesPath = resolve(repoRoot, agentIdentitiesRel);
@@ -256,7 +256,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     ethereumMainnetRpcUrl,
     supportedEthereumPools,
     operatorPaused,
-    ...(ownerApiToken === undefined ? {} : { ownerApiToken }),
+    ...(adminPassword === undefined ? {} : { adminPassword }),
     manifestPath,
     hederaManifest,
     agentIdentitiesPath,

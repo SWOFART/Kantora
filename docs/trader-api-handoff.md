@@ -6,8 +6,9 @@ The public event and decision responses carry the `X-Kantora-Trader-Version: kan
 | --- | --- | --- |
 | `GET /events`, `GET /events/{id}` | Public | Live ingested events and primary evidence URLs |
 | `GET /decisions`, `GET /decisions/{id}` | Public | Stable decision IDs, status and action or reason. Detail can include baseline, quotes, receipts and HCS reference. |
-| `POST /sources/x/{authorId}/purchase-policy` | Owner bearer token | Versioned authorization and optional active window, cooldown, purchase count and monetary cap |
-| `POST /treasury/top-ups` | Owner bearer token when configured | Schedule a prefunded top-up or cancel an unsigned schedule |
+| `GET /sources/x/{authorId}/purchase-policy` | Admin session | Current permission and active limits |
+| `POST /sources/x/{authorId}/purchase-policy` | Admin session | Versioned authorization and optional active window, cooldown, purchase count and monetary cap |
+| `POST /treasury/top-ups` | Admin session when configured | Schedule a prefunded top-up or cancel an unsigned schedule |
 
 ## Frontend outcomes
 

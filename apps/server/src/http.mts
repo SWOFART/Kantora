@@ -7,6 +7,7 @@ import { checkDatabaseHealth } from './db/pool.mts';
 import { writeWebAsset } from './http/web.mts';
 import type { AgentDirectory } from './identity/agent-directory.mts';
 import type { DurableIngestionStore } from './ingestion/event-store.mts';
+import type { createNewsReader } from './ingestion/news-feed.mts';
 import type { TrustedSourceStore } from './ingestion/trusted-sources.mts';
 import {
   evaluateSourceFreshness,
@@ -55,6 +56,7 @@ export interface HttpServerOptions {
   trustedSources?: TrustedSourceStore;
   ingestionStore?: DurableIngestionStore;
   decisions?: PublishedDecisionReader;
+  readNews?: ReturnType<typeof createNewsReader>;
   sourceRoutes?: (request: Request) => Promise<Response>;
   sourceStaleThresholdMs?: number;
   nowMs?: () => number;
@@ -82,7 +84,7 @@ function writeRead(res: ServerResponse, method: string, status: number, body: un
   writeJson(res, status, body);
 }
 
-const sourcePaths = new Set(['/sources', '/sources/links', '/sources/x', '/sources/wallet', '/sources/feed']);
+const sourcePaths = new Set(['/owner/session', '/sources', '/sources/links', '/sources/x', '/sources/wallet', '/sources/feed']);
 const maxSourceBodyBytes = 65_536;
 
 function isDelegatedResearchPath(pathname: string): boolean {
@@ -105,7 +107,7 @@ async function sourceRequest(
   baseOrigin?: string,
 ): Promise<Request | undefined> {
   const headers = new Headers();
-  for (const name of ['authorization', 'content-type', 'idempotency-key', 'payment-signature']) {
+  for (const name of ['cookie', 'content-type', 'idempotency-key', 'payment-signature', 'x-kantora-admin']) {
     const value = req.headers[name];
     if (typeof value === 'string') {
       headers.set(name, value);
@@ -231,6 +233,7 @@ export function buildLlmsTxt(options: Pick<HttpServerOptions, 'manifest' | 'stag
     `- GET ${baseUrl}/events/{id} — single live event with primary source evidence`,
     `- GET ${baseUrl}/decisions — published trading decisions`,
     `- GET ${baseUrl}/decisions/{id} — single decision with auditable evidence links`,
+    `- GET ${baseUrl}/news — recent headlines from publishers and protocol feeds`,
     `- GET ${baseUrl}/sources — live trusted news, X profile, and wallet sources`,
     `- GET ${baseUrl}/sources/links — wallet-to-X attribution links with provenance`,
     `- GET ${baseUrl}/research/offers — active x402 signal offers (asset, topic, price, paymentAsset, network, recipient, expiresAt)`,
@@ -277,7 +280,7 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
         ...Object.fromEntries(response.headers),
         'cache-control': 'no-store',
       });
-      res.end(method === 'HEAD' ? undefined : await response.text());
+      res.end(method === 'HEAD' || response.body === null ? undefined : await response.text());
       return;
     }
 
@@ -305,6 +308,11 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
         return;
       }
       writeJson(res, statusCode, payload);
+      return;
+    }
+
+    if (pathname === '/news' && options.readNews !== undefined) {
+      writeRead(res, method, 200, method === 'HEAD' ? undefined : await options.readNews());
       return;
     }
 
