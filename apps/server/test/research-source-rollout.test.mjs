@@ -183,6 +183,44 @@ test('X Recent Search recovers multi-page batches atomically, enforces spend cap
   assert.equal(reimport.body.event.id, 'evt:x:live:2002');
   assert.equal(await store.getCursor(source.id), '2002');
 
+  // Without server-side X credentials, an owner-relayed X API v2 payload is accepted,
+  // re-validated and deduplicated to the same event; a missing payload still returns 503.
+  const relayedPayload = await xClientInterrupted.fetchPostById('2002');
+  const relayDeps = {
+    trustedSources,
+    ingestionStore: store,
+    now: () => new Date('2026-12-05T10:12:30Z'),
+  };
+  const relayed = await handleManualImport(
+    {
+      kind: 'x_post',
+      url: 'https://x.com/hedera_builder/status/2002',
+      relayedLookup: { post: relayedPayload.post, author: relayedPayload.author },
+    },
+    OWNER_AUTH,
+    relayDeps,
+  );
+  assert.equal(relayed.status, 200);
+  assert.equal(relayed.body.event.id, 'evt:x:live:2002');
+  await assert.rejects(
+    handleManualImport(
+      {
+        kind: 'x_post',
+        url: 'https://x.com/hedera_builder/status/9999',
+        relayedLookup: { post: relayedPayload.post },
+      },
+      OWNER_AUTH,
+      relayDeps,
+    ),
+    /must match the post ID/,
+  );
+  const noLookup = await handleManualImport(
+    { kind: 'x_post', url: 'https://x.com/hedera_builder/status/2002' },
+    OWNER_AUTH,
+    relayDeps,
+  );
+  assert.equal(noLookup.status, 503);
+
   // Spend limit stops further X API calls before issuing HTTP requests.
   const cappedOutcome = await pollXRecentSearchSource({
     source,

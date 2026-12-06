@@ -1,0 +1,26 @@
+# Kantora Testnet Income & Cost Ledger
+
+This ledger documents every verified on-chain transfer, x402 settlement, inference expense, and execution gas expenditure observed on **Hedera Testnet** (`chainId: 296`) and **Ethereum Sepolia** (`chainId: 11155111`).
+
+**Transparency & Accounting Principles:**
+- **Testnet only:** All figures below use testnet tokens (`HBAR`, test `USDC` `0.0.429274`, `WHBAR` `0.0.15058`, `Sepolia ETH`, `Sepolia USDC`). **Zero commercial mainnet revenue or profit is claimed.**
+- **Strict role separation:** Team/operator test-account activity (`0.0.11734880`) and internal Trader→Research agent transfers (`0.0.11754702` → `0.0.11754703`) are explicitly separated from third-party external customer revenue (`$0` until an independent unaffiliated customer completes a live x402 purchase into current Research `0.0.11754703`).
+- **Programmatic enforcement:** [`verifyCustomerAttributionAndLedger`](../apps/server/src/research/attribution-verifier.mts) (tested via `node scripts/run-b-acceptance.mjs`) rejects any team-owned account misclassified as `external_customer_revenue`, requires HashScan explorer URLs for on-chain entries, and enforces explicit conversion snapshots for off-chain inference costs.
+
+## On-Chain & Inference Ledger
+
+| Date (UTC) | Category | Network | Payer | Recipient / Contract | Asset | Amount (Base Units) | Human Units | Purpose & Verification Link |
+|---|---|---|---|---|---|---|---|---|
+| 2026-12-06 | `team_test_buyer_verification` (NOT external revenue) | Hedera Testnet | `0.0.11734880` (team/Rhizo test key) | `0.0.11750813` (earlier Research account) | `0.0.429274` (test USDC) | `50000` | `0.05 test USDC` | Operator test-buyer x402 verification & idempotency check (`#8`). [`0.0.7162784@1796516964.078578597`](https://hashscan.io/testnet/transaction/0.0.7162784-1796516964-078578597) |
+| 2026-12-06 | `internal_agent_x402` (team internal transfer) | Hedera Testnet | `0.0.11754702` (Trader) | `0.0.11754703` (Research) | `0.0.429274` (test USDC) | `50000` | `0.05 test USDC` | Autonomous Trader x402 signal purchase for `decision:live:evt:hedera:live:0.0.11749713-1796516047-974265727:0`. [`0.0.11754702@1796528598.509601888`](https://hashscan.io/testnet/transaction/0.0.11754702-1796528598-509601888) |
+| 2026-12-06 | `internal_dex_swap` | Hedera Testnet | `0.0.11754702` (Trader) | `0.0.1414040` (SaucerSwap V2 Router) | `0.0.429274` → `0.0.15058` | `1000` in → `1941511` out | `0.001 test USDC` → `0.01941511 WHBAR` | Bounded autonomous SaucerSwap V2 `EXECUTE` swap (fee `22107360` tinybars / `0.22107360 HBAR`). [`0.0.11754702@1796528663.152710710`](https://hashscan.io/testnet/transaction/0.0.11754702-1796528663-152710710) |
+| 2026-12-06 | `hcs_attestation_gas` | Hedera Testnet | `0.0.11754701` (Treasury) | Topic `0.0.11754708` | `HBAR` | `20` topic messages | Standard HCS submission fees | Published immutable SHA-256 decision digests (Seq `1` EXECUTE & Seq `2`–`20` SKIPPED). [Seq `1`](https://hashscan.io/testnet/transaction/0.0.11754701-1796528721-950961665) · [Seq `20`](https://hashscan.io/testnet/transaction/0.0.11754701-1796550756-563148123) |
+| 2026-12-06 | `agent_funded_inference_cost` | Hedera Testnet (Rhizo) | `0.0.11734880` / Research | Rhizo (`nvidia/nemotron-3.5-bolt`) | `HBAR` | `29813910` (5 evals) + `5962743` (live signal) | `0.29813910 HBAR` + `0.05962743 HBAR` | Agent-funded Rhizo x402 LLM verification costs (eval report [`rhizo-eval.mjs`](../scripts/rhizo-eval.mjs) + live signal `sig:live:...:1`). |
+| 2026-12-06 | `sepolia_hook_and_swap_gas` | Ethereum Sepolia | `0xDfC9...Adbf` (Trader) & `0x3a82...2085` | `KantoraTreasuryGateHook` (`0x6E7C...c080`) / `UniversalRouter` (`0x3A9D...F98b`) | `Sepolia ETH` | `~1762000000000000` gas + `10000000000000` swap in | `~0.001762 Sepolia ETH` gas; `0.00001 ETH` → `0.449229 USDC` | Hook deploy (`12280394`), pool init (`12280396`), LP mint (`12280415`), 2 Treasury-authorized swaps (`12280416`, `12280419`). [`0xc71e0c9d...`](https://sepolia.etherscan.io/tx/0xc71e0c9d924726640d2be39ec0feb575466e4cae5c1ec8da7f4c8dfd110282f7) · [`0x44502bdd...`](https://sepolia.etherscan.io/tx/0x44502bddbca9096115346d69cb7cf6687164584f8b8a2e0e0e5177131a944bf0) |
+
+## Net Summary (Honest Accounting)
+
+- **Unaffiliated third-party external customer revenue (`0.0.11754703`):** `0 test USDC` (awaiting external team / customer purchase via `POST https://kantora.kapustazh.dev/research/signals`, e.g., `$0.05 test USDC` per signal using `@x402/hedera` and `https://x402.org/facilitator`).
+- **Team / internal x402 verification & autonomous transfers:** `50,000` `0.0.429274` (`0.05 test USDC`) to `0.0.11750813` (test verification) + `50,000` `0.0.429274` (`0.05 test USDC`) to `0.0.11754703` (internal Trader → Research purchase).
+- **Direct agent-funded Hedera testnet costs:** `0.35776653 HBAR` Rhizo x402 inference + `0.22107360 HBAR` SaucerSwap V2 swap fee + HCS attestation fees; Ethereum Sepolia hook + swap gas `~0.001762 Sepolia ETH`.
+- **Net balance:** Net testnet operating spend exceeds external revenue (`net < 0` on external P&L); any future external customer settlement into `0.0.11754703` will be appended with its HashScan URL and observed `HBAR/USD` conversion rate & timestamp.
