@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "kantora.uniswap-v4.deployment.v1",
+  "network": "ethereum-sepolia",
+  "chainId": 11155111,
+  "updatedAt": "2026-12-06T05:31:37.827Z",
+  "deployerAddress": "0xDfC925B3d2f5Cc71896351B5442CD98c633bAdbf",
+  "treasurySigner": "0x9d0EFFA83D7af17A8ca10B34F7624330a1ddc03f",
+  "contracts": {
+    "poolManager": "0xE03A1074c86CFeDd5C142C4F04F1a1536e203543",
+    "universalRouter": "0x3A9D48AB9751398BbFa63ad67599Bb04e4BdF98b",
+    "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+    "positionManager": "0x429ba70129df741B2Ca2a85BC3A2a3328e5c09b4",
+    "stateView": "0xE1Dd9c3fA50EDB962E442f60DfBc432e24537E4C",
+    "quoter": "0x68afa8b853caa7a2d40b0f6aee5c4dbc147c8244",
+    "create2Deployer": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
+    "hookAddress": "0x6E7Cbc10a097f05F10FD63b4B618Dd2e852Ec080",
+    "hookExplorerUrl": "https://sepolia.etherscan.io/address/0x6E7Cbc10a097f05F10FD63b4B618Dd2e852Ec080"
+  },
+  "create2": {
+    "salt": "0x0000000000000000000000000000000000000000000000000000000000003c00",
+    "initCodeHash": "0x649de75e004518247d1ff14462e34a7c17836dcf1d157c656ff36f46424505ce",
+    "beforeSwapSelector": "0x575e24b4"
+  },
+  "unhookedReferencePoolId": "0x3390c733d8252e864d4ce769398dd3fb8680d1f626719e8d7736d062665f0987",
+  "hookedPool": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+    "fee": 3000,
+    "tickSpacing": 60,
+    "hooks": "0x6e7cbc10a097f05f10fd63b4b618dd2e852ec080",
+    "hookData": "0x"
+  },
+  "hookedPoolId": "0x608092d5b99dbd136dcf609dd3c9f985395af84f5d9bde9e5a9eb01ee3fa5891",
+  "transactions": {
+    "hookDeployTxHash": "0xc71e0c9d924726640d2be39ec0feb575466e4cae5c1ec8da7f4c8dfd110282f7",
+    "hookDeployBlockNumber": 12280394,
+    "fundingSwapTxHash": "0x67cdf845889d7158288fd9fcb59a4d4d98f0d3a6976f25b90d08b5ace896928c",
+    "fundingSwapBlockNumber": 12280395,
+    "poolInitializeTxHash": "0xdf7803c2c3ad37bfb74242d1603b436c92bbc6bbb5172b1142f2db5f79670321",
+    "poolInitializeBlockNumber": 12280396,
+    "liquidityMintTxHash": "0xc1443b14baae4df92600db4fc5653e3a244f048f6a9fbe7122ced44a5f9a88d7",
+    "liquidityMintBlockNumber": 12280415,
+    "authorizedSwapTxHash": "0xdb6da063531809107fafd10619354f49d53563f91d11bd658b827b07be202c7c",
+    "authorizedSwapBlockNumber": 12280416,
+    "authorizedSwapEvidenceUrl": "https://sepolia.etherscan.io/tx/0xdb6da063531809107fafd10619354f49d53563f91d11bd658b827b07be202c7c"
+  },
+  "verification": {
+    "quoterReadOnlyAllowed": true,
+    "quoterReadOnlyAmountOutBaseUnits": "461353",
+    "quoterReadOnlyGasEstimate": "61261",
+    "unauthorizedSwapBlocked": true,
+    "unauthorizedRevertData": "0x90bfb8650000000000000000000000006e7cbc10a097f05f10fd63b4b618dd2e852ec080575e24b400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000c000000000000000000000000000000000000000000000000000000000000000041c03d876000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004a9e35b2f00000000000000000000000000000000000000000000000000000000",
+    "authorizedSwapBlockNumber": 12280416,
+    "authorizedSwapGasUsed": "370304",
+    "authorizedSwapDecisionId": "decision:live:sepolia-hook-proof:1796535076",
+    "authorizedSwapDecisionIdHash": "0x7ac851c1530b475ed9f014e8e7bb2416718c2c96a1e9f0bd135c1398f47c0d9e",
+    "authorizedEventCount": 1
+  }
+}

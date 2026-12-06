@@ -59,22 +59,45 @@ export interface PublicDecisionQuote {
   poolFeePips?: number;
 }
 
+export interface DecisionQuoteSet {
+  reference: PublicDecisionQuote;
+  saucerSwap: PublicDecisionQuote;
+  execution?: PublicDecisionQuote;
+}
+
+export interface TreasuryPermitEvidence {
+  hookAddress: string;
+  treasurySigner: string;
+  decisionIdHash: string;
+  maxAmountIn: string;
+  expiresAt: string;
+}
+
 export interface DecisionEvidence {
   source: { eventId: string; url: string };
+  executionVenue?: 'saucerswap-v2' | 'uniswap-v4';
+  executionNetwork?: string;
   baseline: {
     action: 'SKIP';
     reason: string;
     amountInBaseUnits: string;
-    quotes?: { reference: PublicDecisionQuote; saucerSwap: PublicDecisionQuote };
+    quotes?: DecisionQuoteSet;
   };
-  finalQuotes?: { reference: PublicDecisionQuote; saucerSwap: PublicDecisionQuote };
+  finalQuotes?: DecisionQuoteSet;
   budgetStatus: 'UNASSESSED' | 'CHECKED' | 'RESERVED' | 'REJECTED';
   publicationPermission: boolean;
   signal?: SignedResearchSignal;
   researchPayment?: X402PaymentReceipt;
   swapReceipt?: {
-    transactionId: string; actualInBaseUnits?: string; actualOutBaseUnits: string;
-    fee: { asset: string; amountBaseUnits: string }; evidenceUrl: string;
+    transactionId: string;
+    settledAt?: string;
+    actualInBaseUnits?: string;
+    actualOutBaseUnits: string;
+    fee: { asset: string; amountBaseUnits: string };
+    evidenceUrl: string;
+    venue?: 'saucerswap-v2' | 'uniswap-v4';
+    network?: string;
+    treasuryPermit?: TreasuryPermitEvidence;
   };
   hcs?: { topicId: string; sequence: string; digest: string; transactionId: string };
 }

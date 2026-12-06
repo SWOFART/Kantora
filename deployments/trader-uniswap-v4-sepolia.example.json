@@ -1,0 +1,77 @@
+{
+  "direction": "BUY",
+  "amountBaseUnits": "10000000000000",
+  "maxQuoteAgeMs": 45000,
+  "swapTtlMs": 120000,
+  "maxSlippageBps": 200,
+  "maxReferenceShortfallBps": 750,
+  "minimumBenefitBaseUnits": "1",
+  "benefitUrl": "https://benefit.example.invalid/quote",
+  "reference": {
+    "rpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
+    "network": "ethereum-sepolia",
+    "chainId": 11155111,
+    "quoter": "0x68afa8b853caa7a2d40b0f6aee5c4dbc147c8244",
+    "pool": {
+      "currency0": "0x0000000000000000000000000000000000000000",
+      "currency1": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+      "fee": 3000,
+      "tickSpacing": 60,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "hookData": "0x"
+    },
+    "input": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "decimals": 18
+    },
+    "output": {
+      "address": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+      "decimals": 6
+    }
+  },
+  "execution": {
+    "rpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
+    "network": "ethereum-sepolia",
+    "chainId": 11155111,
+    "universalRouter": "0x3A9D48AB9751398BbFa63ad67599Bb04e4BdF98b",
+    "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+    "quoter": "0x68afa8b853caa7a2d40b0f6aee5c4dbc147c8244",
+    "explorerTxBaseUrl": "https://sepolia.etherscan.io/tx",
+    "payerEvmAddress": "0xDfC925B3d2f5Cc71896351B5442CD98c633bAdbf",
+    "inputAssetKey": "ETH",
+    "outputAssetKey": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+    "gas": 1000000,
+    "feeCapBaseUnits": "3000000000000000",
+    "liquidityCapBaseUnits": "500000000000000",
+    "pool": {
+      "currency0": "0x0000000000000000000000000000000000000000",
+      "currency1": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+      "fee": 3000,
+      "tickSpacing": 60,
+      "hooks": "0x6e7cbc10a097f05f10fd63b4b618dd2e852ec080",
+      "hookData": "0x"
+    },
+    "input": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "decimals": 18
+    },
+    "output": {
+      "address": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+      "decimals": 6
+    }
+  },
+  "research": {
+    "paymentAsset": "0.0.429274",
+    "priceBaseUnits": "50000",
+    "budgetBaseUnits": "100000",
+    "feeCapBaseUnits": "10000000",
+    "publicationPermission": false
+  },
+  "budgets": {
+    "ETH": {
+      "reserveBaseUnits": "3000000000000000",
+      "actionLimitBaseUnits": "3500000000000000",
+      "dailyLimitBaseUnits": "10000000000000000"
+    }
+  }
+}

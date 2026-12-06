@@ -27,15 +27,33 @@ export interface ResearchPolicy extends Omit<BuyerOfferPolicy, 'now'> {
   publicationPermission?: boolean;
 }
 
+const ZERO_EVM_ADDRESS = '0x' + '0'.repeat(40);
+
+function normalizeEvmNetwork(network: string): string {
+  if (network === 'sepolia') return 'ethereum-sepolia';
+  if (network === 'mainnet') return 'ethereum-mainnet';
+  return network;
+}
+
 export function matchesMarketAsset(asset: EventAssetRef, market: TradingMarket): boolean {
-  const route = market.saucerSwap;
+  const isUniswap = market.executionVenue === 'uniswap-v4' && market.uniswapExecution !== undefined;
+  const route = isUniswap && market.uniswapExecution !== undefined ? market.uniswapExecution : market.saucerSwap;
   const target = market.direction === 'BUY' ? route.output : route.input;
   const normalize = (value: string) => /^0\.0\.[1-9]\d*$/.test(value)
     ? '0x' + BigInt(value.slice(4)).toString(16).padStart(40, '0')
     : normalizeChainAddress(value);
-  return asset.network === route.network && asset.address !== undefined
-    && normalize(asset.address) === normalize(target.address)
-    && (asset.decimals === undefined || asset.decimals === target.decimals);
+
+  const networkMatches = isUniswap
+    ? normalizeEvmNetwork(asset.network) === normalizeEvmNetwork(route.network)
+    : asset.network === route.network;
+  if (!networkMatches) return false;
+  if (asset.decimals !== undefined && asset.decimals !== target.decimals) return false;
+
+  const targetAddr = normalize(target.address);
+  if (asset.address === undefined) {
+    return isUniswap && targetAddr === ZERO_EVM_ADDRESS && asset.symbol.toUpperCase() === 'ETH';
+  }
+  return normalize(asset.address) === targetAddr;
 }
 
 export function checkOffer(

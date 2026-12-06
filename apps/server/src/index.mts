@@ -46,10 +46,17 @@ import {
 import { ResearchX402Service } from './research/x402-service.mts';
 import { DirectXStore } from './trader/direct-x.mts';
 import {
+  loadEvmTradingRuntimeConfig,
   loadTradingRuntimeConfig,
+  parseEvmTradingRuntimeConfig,
   parseTradingRuntimeConfig,
 } from './trader/runtime-config.mts';
-import { createTradingRuntime } from './trader/runtime.mts';
+import {
+  createEvmTradingRuntime,
+  createMultiVenueTradingRuntime,
+  createTradingRuntime,
+  type ManagedTradingRuntime,
+} from './trader/runtime.mts';
 import { createTopUpRunner } from './treasury/top-ups.mts';
 import { createKantoraWorker } from './worker.mts';
 
@@ -181,7 +188,7 @@ async function start(): Promise<void> {
   const researchRecipient = config.research.recipientAccountId;
   const traderKey = process.env.HEDERA_TRADER_PRIVATE_KEY;
   const traderConfigSource = config.tradingConfigJson ?? config.tradingConfigPath;
-  let trading: Awaited<ReturnType<typeof createTradingRuntime>> | undefined;
+  let hederaTrading: ManagedTradingRuntime | undefined;
   if (traderConfigSource !== undefined && config.hederaManifest.accountsProvisioned && traderKey && x402Service && keyRing) {
     try {
       const settings =
@@ -196,7 +203,7 @@ async function start(): Promise<void> {
               config.hederaManifest,
               keyRing.issuerId,
             );
-      trading = await createTradingRuntime({
+      hederaTrading = await createTradingRuntime({
         settings,
         db: dbClient, manifest: config.hederaManifest, events: ingestionStore, decisions,
         traderPrivateKey: traderKey, x402: x402Service, keyRing, paused,
@@ -207,6 +214,54 @@ async function start(): Promise<void> {
       console.error(JSON.stringify({ event: 'trading_init_unavailable', reason }));
     }
   }
+
+  const evmTraderKey = process.env.EVM_TRADER_PRIVATE_KEY?.trim() || process.env.SEPOLIA_TRADER_PRIVATE_KEY?.trim();
+  const evmTreasurySignerKey = process.env.EVM_TREASURY_SIGNER_PRIVATE_KEY?.trim();
+  const evmTraderConfigSource = config.evmTradingConfigJson ?? config.evmTradingConfigPath;
+  let evmTrading: ManagedTradingRuntime | undefined;
+  if (evmTraderConfigSource !== undefined && evmTraderKey && x402Service && keyRing) {
+    try {
+      const evmSettings =
+        config.evmTradingConfigJson !== undefined
+          ? parseEvmTradingRuntimeConfig(
+              JSON.parse(config.evmTradingConfigJson) as unknown,
+              config.hederaManifest,
+              keyRing.issuerId,
+            )
+          : loadEvmTradingRuntimeConfig(
+              evmTraderConfigSource,
+              config.hederaManifest,
+              keyRing.issuerId,
+            );
+      evmTrading = await createEvmTradingRuntime({
+        settings: evmSettings,
+        db: dbClient,
+        manifest: config.hederaManifest,
+        events: ingestionStore,
+        decisions,
+        evmTraderPrivateKey: evmTraderKey,
+        ...(evmTreasurySignerKey ? { treasurySignerPrivateKey: evmTreasurySignerKey } : {}),
+        ...(traderKey ? { hederaTraderPrivateKey: traderKey } : {}),
+        x402: x402Service,
+        keyRing,
+        paused,
+        ...(process.env.KANTORA_BENEFIT_API_TOKEN ? { benefitToken: process.env.KANTORA_BENEFIT_API_TOKEN } : {}),
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'unknown_error';
+      console.error(JSON.stringify({ event: 'evm_trading_init_unavailable', reason }));
+    }
+  }
+
+  const trading =
+    hederaTrading !== undefined || evmTrading !== undefined
+      ? createMultiVenueTradingRuntime({
+          ...(hederaTrading === undefined ? {} : { hedera: hederaTrading }),
+          ...(evmTrading === undefined ? {} : { evm: evmTrading }),
+          events: ingestionStore,
+          decisions,
+        })
+      : undefined;
   const hcsTopic = process.env.KANTORA_HCS_TOPIC_ID;
   const hcsPayer = process.env.KANTORA_HCS_PAYER_ID;
   const hcsKey = process.env.KANTORA_HCS_PRIVATE_KEY;

@@ -20,8 +20,10 @@ export interface QuoteRoute {
 
 export interface TradingMarket {
   direction: 'BUY' | 'SELL';
+  executionVenue?: 'saucerswap-v2' | 'uniswap-v4';
   reference: QuoteRoute;
   saucerSwap: QuoteRoute;
+  uniswapExecution?: QuoteRoute;
 }
 
 export interface TradeQuote {
@@ -38,6 +40,7 @@ export interface TradeQuote {
 export interface MarketQuotes {
   reference: TradeQuote;
   saucerSwap: TradeQuote;
+  execution?: TradeQuote;
 }
 
 export type MarketCheck =
@@ -74,32 +77,42 @@ export async function readMarketQuotes(
   maxAgeMs: number,
   maxReferenceShortfallBps: number,
 ): Promise<MarketCheck> {
-  const { reference, saucerSwap } = market;
+  const { reference } = market;
+  const isUniswapExecution = market.executionVenue === 'uniswap-v4' && market.uniswapExecution !== undefined;
+  const executionRoute = isUniswapExecution ? market.uniswapExecution : market.saucerSwap;
+  if (executionRoute === undefined) {
+    return { ok: false, reason: 'INCOMPARABLE_QUOTES' };
+  }
+
   const referenceUnits = amountIn * scale(reference.input.decimals);
-  const executionScale = scale(saucerSwap.input.decimals);
-  if (
-    saucerSwap.chainId !== HEDERA_TESTNET_CHAIN_ID || saucerSwap.network !== 'hedera-testnet'
-    || reference.chainId === saucerSwap.chainId || referenceUnits % executionScale !== 0n
-  ) {
+  const executionScale = scale(executionRoute.input.decimals);
+  const invalidChain = isUniswapExecution
+    ? !Number.isInteger(executionRoute.chainId) || executionRoute.chainId <= 0 || executionRoute.chainId === HEDERA_TESTNET_CHAIN_ID
+    : executionRoute.chainId !== HEDERA_TESTNET_CHAIN_ID
+      || executionRoute.network !== 'hedera-testnet'
+      || reference.chainId === executionRoute.chainId;
+  if (invalidChain || referenceUnits % executionScale !== 0n) {
     return { ok: false, reason: 'INCOMPARABLE_QUOTES' };
   }
 
   const referenceInput = String(referenceUnits / executionScale);
   const executionInput = String(amountIn);
-  const [uniswapQuote, saucerQuote] = await Promise.all([
+  const [uniswapQuote, execQuote] = await Promise.all([
     provider.quote('uniswap-v4', reference, referenceInput),
-    provider.quote('saucerswap', saucerSwap, executionInput),
+    provider.quote(isUniswapExecution ? 'uniswap-v4' : 'saucerswap', executionRoute, executionInput),
   ]);
-  const quotes = { reference: uniswapQuote, saucerSwap: saucerQuote };
+  const quotes: MarketQuotes = isUniswapExecution
+    ? { reference: uniswapQuote, saucerSwap: execQuote, execution: execQuote }
+    : { reference: uniswapQuote, saucerSwap: execQuote };
   if (
-    !sameRoute(uniswapQuote.route, reference) || !sameRoute(saucerQuote.route, saucerSwap)
-    || uniswapQuote.amountInBaseUnits !== referenceInput || saucerQuote.amountInBaseUnits !== executionInput
+    !sameRoute(uniswapQuote.route, reference) || !sameRoute(execQuote.route, executionRoute)
+    || uniswapQuote.amountInBaseUnits !== referenceInput || execQuote.amountInBaseUnits !== executionInput
   ) {
     return { ok: false, reason: 'INCOMPARABLE_QUOTES', quotes };
   }
 
   const nowMs = now().getTime();
-  const observed = [uniswapQuote, saucerQuote].map((quote) => {
+  const observed = [uniswapQuote, execQuote].map((quote) => {
     readDecimalBaseUnits(quote.fee.amountBaseUnits, 'quote.fee.amountBaseUnits');
     return Date.parse(readIsoUtcTimestamp(quote.observedAt, 'quote.observedAt'));
   });
@@ -109,8 +122,8 @@ export async function readMarketQuotes(
   }
 
   const referenceOut = BigInt(readPositiveBaseUnits(uniswapQuote.amountOutBaseUnits, 'reference.amountOutBaseUnits'))
-    * scale(saucerSwap.output.decimals);
-  const executableOut = BigInt(readPositiveBaseUnits(saucerQuote.amountOutBaseUnits, 'saucerSwap.amountOutBaseUnits'))
+    * scale(executionRoute.output.decimals);
+  const executableOut = BigInt(readPositiveBaseUnits(execQuote.amountOutBaseUnits, 'execution.amountOutBaseUnits'))
     * scale(reference.output.decimals);
   if (executableOut * 10_000n < referenceOut * BigInt(10_000 - maxReferenceShortfallBps)) {
     return { ok: false, reason: 'REFERENCE_PRICE_LIMIT', quotes };
