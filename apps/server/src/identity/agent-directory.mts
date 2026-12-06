@@ -288,7 +288,7 @@ export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirec
       paymentPreferences: {
         protocol: 'x402',
         network: paymentNetwork,
-        facilitatorUrl: options.x402FacilitatorUrl ?? 'https://api.testnet.blocky402.com',
+        facilitatorUrl: options.x402FacilitatorUrl ?? 'https://x402.org/facilitator',
         asset: payment?.asset ?? options.x402OfferAsset ?? options.manifest.tokens.usdc.tokenId,
         priceBaseUnits: payment?.priceBaseUnits ?? options.x402OfferPriceBaseUnits ?? '50000',
         recipientAccountId:

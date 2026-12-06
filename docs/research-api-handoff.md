@@ -88,9 +88,9 @@ node scripts/verify-signal.mjs --signal ./signal.json --keys "$BASE_URL/research
   --now "$(jq -r '.payload.issuedAt' signal.json)"
 ```
 
-## External x402 v2 buyer flow (`@x402/hedera` + Blocky402)
+## External x402 v2 buyer flow (`@x402/hedera` + `x402.org`)
 
-`POST /research/signals` implements the standard x402 v2 header handshake (`PAYMENT-REQUIRED` on HTTP `402`, `PAYMENT-SIGNATURE` on retry, and `PAYMENT-RESPONSE` on HTTP `200`) settled through Blocky402 (`https://api.testnet.blocky402.com`). The payment recipient is `accepts[].payTo` in the decoded challenge. The transaction-proof flow still uses the `X-Payment-*` headers.
+`POST /research/signals` implements the standard x402 v2 header handshake (`PAYMENT-REQUIRED` on HTTP `402`, `PAYMENT-SIGNATURE` on retry, and `PAYMENT-RESPONSE` on HTTP `200`) settled through `https://x402.org/facilitator`. The payment recipient is `accepts[].payTo` in the decoded challenge. The transaction-proof flow still uses the `X-Payment-*` headers.
 
 ```sh
 # Purchase a live Research signal with an external Hedera testnet account

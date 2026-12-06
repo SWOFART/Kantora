@@ -84,7 +84,7 @@ function Offer({
         <pre><code>{command}</code></pre>
         <div className="offer-actions">
           <button type="button" className="plain-button" onClick={() => { void copyCommand() }}><Copy size={15} aria-hidden="true"/>Copy command</button>
-          <a className="external" href="https://github.com/SWOFART/Kantora/blob/main/docs/research-api-handoff.md#external-x402-v2-buyer-flow-x402hedera--blocky402" target="_blank" rel="noreferrer">Buyer setup<ArrowUpRight size={14} aria-hidden="true"/></a>
+          <a className="external" href="https://github.com/SWOFART/Kantora/blob/main/docs/research-api-handoff.md#external-x402-v2-buyer-flow-x402hedera--x402org" target="_blank" rel="noreferrer">Buyer setup<ArrowUpRight size={14} aria-hidden="true"/></a>
           <a className="external" href="/llms.txt">x402 API guide<ArrowUpRight size={14} aria-hidden="true"/></a>
         </div>
         {copyStatus && <p role="status">{copyStatus}</p>}

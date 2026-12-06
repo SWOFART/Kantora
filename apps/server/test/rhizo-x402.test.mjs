@@ -8,8 +8,8 @@ import {
 } from '@x402/core/http';
 import { PrivateKey } from '@x402/hedera';
 import {
-  DEFAULT_BLOCKY402_TESTNET_FEE_PAYER,
-} from '../src/research/blocky402-facilitator.mts';
+  DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER,
+} from '../src/research/x402-facilitator.mts';
 import { labeledRhizoEvaluationSet } from '../src/research/evaluation-dataset.mts';
 import {
   DEFAULT_RHIZO_ENDPOINT_URL,
@@ -37,7 +37,7 @@ function buildRhizo402ChallengeHeader(overrides = {}) {
         amount: '3000',
         payTo: '0.0.11716689',
         maxTimeoutSeconds: 120,
-        extra: { feePayer: DEFAULT_BLOCKY402_TESTNET_FEE_PAYER },
+        extra: { feePayer: DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER },
       },
       {
         scheme: 'exact',
@@ -46,7 +46,7 @@ function buildRhizo402ChallengeHeader(overrides = {}) {
         amount: '6953598',
         payTo: '0.0.11716689',
         maxTimeoutSeconds: 120,
-        extra: { feePayer: DEFAULT_BLOCKY402_TESTNET_FEE_PAYER },
+        extra: { feePayer: DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER },
       },
     ],
   });
@@ -109,7 +109,7 @@ test('Rhizo HTTP provider automatically pays HTTP 402 challenges via @x402/heder
 
       const paymentResponseHeader = encodePaymentResponseHeader({
         success: true,
-        transaction: `0.0.7162784@1764669900.00000000${String(paidCalls)}`,
+        transaction: `0.0.9185802@1764669900.00000000${String(paidCalls)}`,
         network: 'hedera:testnet',
         payer: '0.0.901111',
       });
@@ -297,7 +297,7 @@ test('validateResearchRuntimeConfig rejects half-configured Rhizo Hedera payer c
         offerValiditySeconds: 900,
         offerTtlSeconds: 3600,
         recipientAccountId: '0.0.900003',
-        x402FacilitatorUrl: 'https://api.testnet.blocky402.com',
+        x402FacilitatorUrl: 'https://x402.org/facilitator',
         x402SettlementTimeoutMs: 120_000,
       }),
     /Both RHIZO_HEDERA_ACCOUNT_ID and RHIZO_HEDERA_PRIVATE_KEY must be set together/,

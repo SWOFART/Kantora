@@ -13,7 +13,7 @@ const expectedRecipient = env.X402_EXPECTED_RECIPIENT;
 if (!offerId || !buyerAccountId || !buyerPrivateKey) {
   stderr.write(
     [
-      'Buy a signed Kantora Research signal using @x402/hedera and the Blocky402 facilitator.',
+      'Buy a signed Kantora Research signal using @x402/hedera and the x402 facilitator (https://x402.org/facilitator).',
       'Required env vars:',
       '  OFFER_ID=offer:<event-id>',
       '  HEDERA_BUYER_ACCOUNT_ID=0.0.<account>',

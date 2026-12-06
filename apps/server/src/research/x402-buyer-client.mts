@@ -112,7 +112,7 @@ export async function buyResearchSignalWithX402(
     throw new Error('x402 payment recipient differs from the approved account');
   }
 
-  // 2. Sign a partially-signed Hedera TransferTransaction using @x402/hedera (fee-payer co-signs at Blocky402).
+  // 2. Sign a partially-signed Hedera TransferTransaction using @x402/hedera (fee-payer co-signs at the x402 facilitator).
   const signer = createClientHederaSigner(buyerAccountId, privateKey, {
     network: hederaRequirement.network,
   });

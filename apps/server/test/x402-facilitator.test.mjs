@@ -17,11 +17,11 @@ import { createResearchHttpHandler } from '../src/http/research-routes.mts';
 import { InMemoryDurableIngestionStore } from '../src/ingestion/event-store.mts';
 import { InMemoryTrustedSourceStore } from '../src/ingestion/trusted-sources.mts';
 import {
-  DEFAULT_BLOCKY402_TESTNET_FEE_PAYER,
-  createBlocky402Facilitator,
+  DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER,
+  createX402Facilitator,
   toHederaCaip2Network,
   toHederaX402Asset,
-} from '../src/research/blocky402-facilitator.mts';
+} from '../src/research/x402-facilitator.mts';
 import {
   ResearchKeyRing,
   generateEd25519KeyPair,
@@ -29,7 +29,7 @@ import {
 import { buyResearchSignalWithX402 } from '../src/research/x402-buyer-client.mts';
 import { ResearchX402Service } from '../src/research/x402-service.mts';
 
-test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYMENT-SIGNATURE -> PAYMENT-RESPONSE purchase via Blocky402 facilitator with single-charge retries', async (t) => {
+test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYMENT-SIGNATURE -> PAYMENT-RESPONSE purchase via x402.org facilitator with single-charge retries', async (t) => {
   assert.equal(toHederaCaip2Network('hedera-testnet'), 'hedera:testnet');
   assert.equal(toHederaCaip2Network('hedera-mainnet'), 'hedera:mainnet');
   assert.equal(toHederaX402Asset('HBAR'), '0.0.0');
@@ -37,7 +37,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
 
   const keyPair = await generateEd25519KeyPair({
     issuerId: 'kantora-research-testnet',
-    keyId: 'blocky402-ed25519-v1',
+    keyId: 'x402-ed25519-v1',
     validFrom: '2026-12-01T00:00:00Z',
   });
   const keyRing = new ResearchKeyRing(keyPair);
@@ -50,8 +50,8 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   const traderId = '0.0.900990';
   const traderAlias = '0x1234567890ABCDEF1234567890ABCDEF12345678';
 
-  const facilitator = createBlocky402Facilitator({
-    baseUrl: 'https://api.testnet.blocky402.com',
+  const facilitator = createX402Facilitator({
+    baseUrl: 'https://x402.org/facilitator',
     requestTimeoutMs: 120_000,
     fetchImpl: async (url, init) => {
       const target = String(url);
@@ -64,10 +64,10 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
                 x402Version: 2,
                 scheme: 'exact',
                 network: 'hedera:testnet',
-                extra: { feePayer: DEFAULT_BLOCKY402_TESTNET_FEE_PAYER },
+                extra: { feePayer: DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER },
               },
             ],
-            signers: { 'hedera:*': [DEFAULT_BLOCKY402_TESTNET_FEE_PAYER] },
+            signers: { 'hedera:*': [DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER] },
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
@@ -80,7 +80,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
       assert.equal(body.paymentRequirements.payTo, '0.0.900003');
       assert.equal(
         body.paymentRequirements.extra.feePayer,
-        DEFAULT_BLOCKY402_TESTNET_FEE_PAYER,
+        DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER,
       );
       assert.equal(typeof body.paymentPayload.payload.transaction, 'string');
       assert.ok(body.paymentPayload.payload.transaction.length > 20);
@@ -110,7 +110,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
         return new globalThis.Response(
           JSON.stringify({
             success: true,
-            transaction: '0.0.7162784@1764669700.123456789',
+            transaction: '0.0.9185802@1764669700.123456789',
             network: 'hedera:testnet',
             payer,
           }),
@@ -152,11 +152,11 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
 
   const liveEvent = {
     ...fixtureVerifiedAnnouncement,
-    id: 'live:blocky402:001',
+    id: 'live:x402:001',
     dataSource: 'live',
   };
   const offer = x402Service.publishOffer({
-    offerId: 'offer:live:blocky402:001',
+    offerId: 'offer:live:x402:001',
     event: liveEvent,
     topic: 'official-announcement',
     validitySeconds: 900,
@@ -190,7 +190,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const baseUrl = `http://127.0.0.1:${String(server.address().port)}`;
 
-  // 1. Standard unpaid probe returns HTTP 402 + base64 PAYMENT-REQUIRED header with Blocky402 feePayer.
+  // 1. Standard unpaid probe returns HTTP 402 + base64 PAYMENT-REQUIRED header with x402.org feePayer.
   const probe = await globalThis.fetch(`${baseUrl}/research/signals`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -204,7 +204,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   assert.equal(decodedRequired.x402Version, 2);
   assert.equal(decodedRequired.accepts[0]?.payTo, offer.recipient);
   assert.equal(decodedRequired.resource.url, 'https://kantora.ikodo.dev/research/signals');
-  assert.equal(decodedRequired.accepts[0]?.extra?.feePayer, DEFAULT_BLOCKY402_TESTNET_FEE_PAYER);
+  assert.equal(decodedRequired.accepts[0]?.extra?.feePayer, DEFAULT_X402_HEDERA_TESTNET_FEE_PAYER);
   assert.equal(decodedRequired.accepts[0]?.maxTimeoutSeconds, 120);
   assert.equal(supportedCalls, 1);
 
@@ -232,7 +232,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   assert.equal(purchaseResult.paymentResponse?.success, true);
   assert.equal(
     purchaseResult.paymentResponse?.transaction,
-    '0.0.7162784@1764669700.123456789',
+    '0.0.9185802@1764669700.123456789',
   );
   assert.equal(verifyCalls, 1);
   assert.equal(settleCalls, 1);
@@ -258,7 +258,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   assert.ok(replayHeader);
   assert.equal(
     decodePaymentResponseHeader(replayHeader).transaction,
-    '0.0.7162784@1764669700.123456789',
+    '0.0.9185802@1764669700.123456789',
   );
   assert.equal(settleCalls, 1);
 

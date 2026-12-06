@@ -27,7 +27,7 @@ import {
   type KantoraEvent,
 } from '../../../../packages/contracts/src/events.mts';
 import type { SignalDirectionOutcome } from '../../../../packages/contracts/src/signed-signals.mts';
-import { toHederaCaip2Network, toHederaX402Asset } from './blocky402-facilitator.mts';
+import { toHederaCaip2Network, toHederaX402Asset } from './x402-facilitator.mts';
 import { parseHederaPrivateKey } from './x402-buyer-client.mts';
 
 export const DEFAULT_RHIZO_ENDPOINT_URL = 'https://api.rhizo.reza.dev/v1/chat/completions';

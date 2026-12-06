@@ -31,8 +31,8 @@ import {
 } from '../../../../packages/contracts/src/signed-signals.mts';
 import {
   FacilitatorSettlementError,
-  type Blocky402Facilitator,
-} from './blocky402-facilitator.mts';
+  type X402Facilitator,
+} from './x402-facilitator.mts';
 import {
   runRhizoInferenceForEvent,
   type RhizoInferenceProvider,
@@ -130,7 +130,7 @@ export interface ResearchX402ServiceOptions {
   keyRing: ResearchKeyRing;
   inferenceProvider: RhizoInferenceProvider;
   paymentVerifier: X402PaymentVerifier;
-  facilitator?: Blocky402Facilitator;
+  facilitator?: X402Facilitator;
   purchaseStore?: ResearchPurchaseStore;
   now?: () => string;
 }
@@ -145,7 +145,7 @@ export class ResearchX402Service {
   readonly #keyRing: ResearchKeyRing;
   readonly #inferenceProvider: RhizoInferenceProvider;
   readonly #paymentVerifier: X402PaymentVerifier;
-  readonly #facilitator: Blocky402Facilitator | undefined;
+  readonly #facilitator: X402Facilitator | undefined;
   readonly #purchaseStore: ResearchPurchaseStore;
   readonly #now: () => string;
   readonly #offers = new Map<string, StoredOffer>();

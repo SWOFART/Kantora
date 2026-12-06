@@ -64,7 +64,7 @@ flowchart LR
 ### Hedera (SaucerSwap V2, x402, HCS, HCS-14)
 - SaucerSwap V2 quote adapter & Trader execution gateway: [`apps/server/src/trader/live-quotes.mts`](apps/server/src/trader/live-quotes.mts#L108) · [`apps/server/src/hedera/trader-gateway.mts`](apps/server/src/hedera/trader-gateway.mts#L70)
 - Paid Research Decision Engine: [`apps/server/src/trader/paid-research-trader.mts`](apps/server/src/trader/paid-research-trader.mts#L413)
-- x402 v2 Signal Seller & Blocky402 Verifier: [`apps/server/src/research/x402-service.mts`](apps/server/src/research/x402-service.mts#L144)
+- x402 v2 Signal Seller & Facilitator Verifier: [`apps/server/src/research/x402-service.mts`](apps/server/src/research/x402-service.mts#L144) · [`apps/server/src/research/x402-facilitator.mts`](apps/server/src/research/x402-facilitator.mts)
 - HCS Decision Attestation Publisher: [`apps/server/src/hedera/decision-attestations.mts`](apps/server/src/hedera/decision-attestations.mts)
 
 ### Uniswap v4 & Custom Hook (`KantoraTreasuryGateHook`)
