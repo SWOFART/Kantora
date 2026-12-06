@@ -302,7 +302,7 @@ function EventDetail({id}: {id: string}) {
 
 function ResearchPayment({payment}: {payment: NonNullable<Evidence['researchPayment']>}) {
   const {network, txId, amountBaseUnits, asset} = payment
-  const hedera = /^hedera:(testnet|mainnet)$/.exec(network)
+  const hedera = /^hedera[:-](testnet|mainnet)$/.exec(network)
   const mirrorId = txId.replace(/@(\d+)\./, '-$1-')
   const url = hedera ? 'https://hashscan.io/' + hedera[1] + '/transaction/' + encodeURIComponent(mirrorId) : ''
   return <><External url={url}>{txId}</External> · {amountBaseUnits} base units ({asset})</>
