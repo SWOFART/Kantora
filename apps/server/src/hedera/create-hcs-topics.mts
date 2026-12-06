@@ -21,7 +21,7 @@ const REPO_ROOT = resolve(CURRENT_DIR, '..', '..', '..', '..');
 
 function parseOperatorKey(raw: string): PrivateKey {
   const trimmed = raw.trim();
-  if (/^302[ce]/i.test(trimmed)) {
+  if (/^30(?:2[ce]|30)/i.test(trimmed)) {
     return PrivateKey.fromStringDer(trimmed);
   }
   if (/^(0x)?[0-9a-f]{64}$/i.test(trimmed)) {
@@ -35,13 +35,13 @@ async function main(): Promise<void> {
   const identityOnly = process.argv.includes('--identity-only');
   const identitiesPath = resolve(REPO_ROOT, 'deployments/agent-identities.json');
   const manifestPath = resolve(REPO_ROOT, 'deployments/hedera-testnet.manifest.json');
-  const stagingUrl = process.env.PUBLIC_STAGING_URL?.trim() || 'https://kantora.ikodo.dev';
   const rootDomain = process.env.ENS_ROOT_DOMAIN?.trim() || undefined;
 
   const directoryConfig = parseAgentIdentityDirectory(
     JSON.parse(readFileSync(identitiesPath, 'utf8')) as unknown,
   );
   const manifest = loadManifestFromPath(manifestPath);
+  const stagingUrl = process.env.PUBLIC_STAGING_URL?.trim() || manifest.stagingUrl;
   const directory = createAgentDirectory({
     directory: directoryConfig,
     manifest,
@@ -53,10 +53,10 @@ async function main(): Promise<void> {
   if (agents.length === 0) {
     throw new Error('No active agent identity to publish');
   }
-  const selectedNames = new Set(agents.map((agent) => agent.ensName));
-  const publishedEntries = directoryConfig.agents.filter((entry) => selectedNames.has(
+  const uaidByName = new Map(agents.map((agent) => [agent.ensName, agent.hcs14.uaid]));
+  const uaidForEntry = (entry: AgentIdentityDirectoryConfig['agents'][number]) => uaidByName.get(
     entry.subnameLabel === null ? directory.rootDomain : `${entry.subnameLabel}.${directory.rootDomain}`,
-  ));
+  );
   const hcs14Profile = {
     p: 'hcs-14',
     op: 'register',
@@ -145,15 +145,15 @@ async function main(): Promise<void> {
 
     const updated: AgentIdentityDirectoryConfig = {
       ...directoryConfig,
-      agents: directoryConfig.agents.map((entry) =>
-        !publishedEntries.includes(entry)
-          ? entry
-          : {
-              ...entry,
-              hcs14TopicId: identityTopicId,
-              hcs14SequenceNumber: sequenceNumber,
-            },
-      ),
+      agents: directoryConfig.agents.map((entry) => {
+        const registeredUaid = uaidForEntry(entry);
+        return registeredUaid === undefined ? entry : {
+          ...entry,
+          hcs14TopicId: identityTopicId,
+          hcs14SequenceNumber: sequenceNumber,
+          hcs14RegisteredUaid: registeredUaid,
+        };
+      }),
     };
     writeFileSync(identitiesPath, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
 

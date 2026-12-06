@@ -252,8 +252,6 @@ export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirec
       : onchain?.resolvedEvmAddress ?? roleAccount.evmAddress;
     const paymentNetwork = `hedera:${options.manifest.network}`;
     const payment = parseOnchainPayment(onchain?.texts['kantora.payment'], paymentNetwork);
-    const hcs14TopicId = options.hcs14TopicIdOverride ?? entry.hcs14TopicId;
-    const hcs14Sequence = options.hcs14SequenceOverride ?? entry.hcs14SequenceNumber;
     const uaid =
       onchain?.texts['kantora.hcs14'] ??
       formatHcs14Uaid({
@@ -261,6 +259,9 @@ export function createAgentDirectory(options: AgentDirectoryOptions): AgentDirec
         rootDomain,
         profileBaseUrl: options.stagingUrl,
       });
+    const registrationMatches = entry.hcs14RegisteredUaid === undefined || entry.hcs14RegisteredUaid === uaid;
+    const hcs14TopicId = registrationMatches ? options.hcs14TopicIdOverride ?? entry.hcs14TopicId : null;
+    const hcs14Sequence = registrationMatches ? options.hcs14SequenceOverride ?? entry.hcs14SequenceNumber : null;
 
     return {
       schemaVersion: AGENT_IDENTITY_SCHEMA_VERSION,

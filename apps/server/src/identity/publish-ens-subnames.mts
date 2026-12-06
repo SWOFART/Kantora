@@ -64,7 +64,7 @@ async function main(): Promise<void> {
   const directory = createAgentDirectory({
     directory: directoryConfig,
     manifest: config.hederaManifest,
-    stagingUrl: config.publicStagingUrl,
+    stagingUrl: process.env.PUBLIC_STAGING_URL?.trim() || config.hederaManifest.stagingUrl,
     rootDomainOverride: rootDomain,
     hcsTopicId: process.env.KANTORA_HCS_TOPIC_ID?.trim() || null,
     hcs14TopicIdOverride: process.env.KANTORA_HCS14_TOPIC_ID?.trim() || null,

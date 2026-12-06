@@ -181,6 +181,7 @@ export interface ConfiguredAgentEntry {
   allowedKeys: readonly string[];
   hcs14TopicId: string | null;
   hcs14SequenceNumber: string | null;
+  hcs14RegisteredUaid?: string;
 }
 
 export interface AgentIdentityDirectoryConfig {
@@ -415,6 +416,9 @@ function parseConfiguredAgent(raw: unknown, index: number): ConfiguredAgentEntry
     allowedKeys,
     hcs14TopicId: readOptionalHederaId(obj.hcs14TopicId, `agents[${String(index)}].hcs14TopicId`),
     hcs14SequenceNumber,
+    ...(obj.hcs14RegisteredUaid === undefined ? {} : {
+      hcs14RegisteredUaid: readNonEmptyString(obj.hcs14RegisteredUaid, `agents[${String(index)}].hcs14RegisteredUaid`),
+    }),
   };
 }
 

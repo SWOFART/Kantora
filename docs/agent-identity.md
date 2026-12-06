@@ -5,9 +5,9 @@ Kantora registers its ENS names on Ethereum Sepolia (chain ID 11155111). The own
 | ENS name | Role | Hedera testnet account |
 | --- | --- | --- |
 | `kantora.eth` | Orchestrator | Treasury account for project metadata |
-| `research.kantora.eth` | Research | `0.0.11750813` |
-| `trader.kantora.eth` | Trader | `0.0.11750812` |
-| `treasury.kantora.eth` | Treasury | `0.0.11750811` |
+| `research.kantora.eth` | Research | `0.0.11754703` |
+| `trader.kantora.eth` | Trader | `0.0.11754702` |
+| `treasury.kantora.eth` | Treasury | `0.0.11754701` |
 
 The parent keeps its own ETH address. The agent subnames publish the EVM counterparts of their Hedera accounts as coin type 60 records in the Sepolia resolvers. The DeFi payment network remains Hedera testnet and is identified by the `kantora.payment` text record.
 
@@ -22,9 +22,9 @@ pnpm identity:resolve missing.kantora.eth --onchain-only
 
 A missing on-chain name returns `found: false` and exits with status 1. The API also recognizes the configured `expired.kantora.eth` fixture and returns HTTP 410. After deploying the server, check the following URLs:
 
-- [Research](https://kantora.ikodo.dev/agents/research.kantora.eth), [Trader](https://kantora.ikodo.dev/agents/trader.kantora.eth) and [Treasury](https://kantora.ikodo.dev/agents/treasury.kantora.eth) should return HTTP 200 with `resolutionSource: "sepolia_ens_onchain"`.
-- [Missing](https://kantora.ikodo.dev/agents/missing.kantora.eth) should return HTTP 404 with `ENS_NAME_NOT_FOUND`.
-- [Expired](https://kantora.ikodo.dev/agents/expired.kantora.eth) should return HTTP 410 with `ENS_NAME_EXPIRED`.
+- [Research](https://kantora.kapustazh.dev/agents/research.kantora.eth), [Trader](https://kantora.kapustazh.dev/agents/trader.kantora.eth) and [Treasury](https://kantora.kapustazh.dev/agents/treasury.kantora.eth) should return HTTP 200 with `resolutionSource: "sepolia_ens_onchain"`.
+- [Missing](https://kantora.kapustazh.dev/agents/missing.kantora.eth) should return HTTP 404 with `ENS_NAME_NOT_FOUND`.
+- [Expired](https://kantora.kapustazh.dev/agents/expired.kantora.eth) should return HTTP 410 with `ENS_NAME_EXPIRED`.
 
 ## Verify the scoped updater
 
@@ -43,15 +43,17 @@ pnpm ens:publish --prepare
 
 `--dry-run` prints the expected values. `--prepare` reads each existing name's ENSv2 resolver, compares its records, simulates any updates from the owner address and prints the unsigned Sepolia transactions. A null transaction means the name already matches. Create missing names and assign their resolvers in [Sepolia ENS Explorer](https://sepolia.explorer.ens.domains/) before preparing updates.
 
+The publication plan defaults to the staging URL and role accounts in the Hedera manifest. Confirm that the new staging endpoint is serving public HTTPS before changing the URLs in ENS.
+
 Apply the reported changes in ENS Explorer with the owner wallet, or paste each prepared `calls` array into `multicall` on the reported resolver in Sepolia Blockscout. Alternatively, the owner can set `ENS_SEPOLIA_PRIVATE_KEY` in a local shell and run `pnpm ens:publish`. The CLI preflights updates before broadcasting and skips records that already match. Run `pnpm ens:publish --verify` again after confirmation.
 
 ## Publish and verify the Research identifier on Hedera Testnet
 
-The UAID is derived from the [HCS-14 AID hashing rules](https://hol.org/docs/standards/hcs-14/#hash-generation), using the agent's REST profile URI as the native identifier. The Kantora registration message is a project-specific HCS payload carrying that UAID and the verified Hedera account binding. The initial ENS rollout used descriptive placeholder IDs. The new `kantora.hcs14` values from the publication plan replace those placeholders.
+The UAID is derived from the [HCS-14 AID hashing rules](https://hol.org/docs/standards/hcs-14/#hash-generation), using the agent's REST profile URI as the native identifier. The Kantora registration message is a project-specific HCS payload carrying that UAID and the verified Hedera account binding. The initial rollout published descriptive IDs in [Hedera topic 0.0.11754709](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754709/messages?order=asc&limit=2). The registration spans two chunks beginning at sequence 1. The updated plan replaces the descriptive ENS values with canonical UAIDs. The directory associates a topic and sequence with the UAID recorded in its message.
 
 ```sh
 pnpm hedera:create-topics --identity-only --dry-run
 pnpm hedera:create-topics --identity-only
 ```
 
-The live command requires `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` for a funded Hedera Testnet operator. It publishes only the Research identity and updates its topic and sequence in the deployment config. If the topic was created but the submit step failed, set `KANTORA_HCS14_TOPIC_ID` to the printed topic ID to reuse it. Check the returned mirror-node URL before retrying an ambiguous submission. Decode its Base64 `message` field and compare the UAID and Hedera account with the ENS records before citing the URL in Issue #13. Deploy the updated manifest with the ENSv2 server.
+The live command requires `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` for a funded Hedera Testnet operator. It publishes only the Research identity and updates its topic and sequence in the deployment config. Set `KANTORA_HCS14_TOPIC_ID=0.0.11754709` when using the existing topic with its authorized submit key. If a replacement topic was created but the submit step failed, reuse the topic ID printed by the command. Check the returned mirror-node URL before retrying an ambiguous submission. Decode its Base64 `message` field and compare the UAID and Hedera account with the ENS records before citing the URL in Issue #13. Deploy the updated manifest with the ENSv2 server.

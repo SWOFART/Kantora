@@ -4,12 +4,12 @@
   "chainId": 296,
   "mirrorNodeUrl": "https://testnet.mirrornode.hedera.com",
   "jsonRpcUrl": "https://testnet.hashio.io/api",
-  "stagingUrl": "https://kantora.ikodo.dev",
+  "stagingUrl": "https://kantora.kapustazh.dev",
   "accountsProvisioned": true,
   "accounts": {
     "treasury": {
-      "accountId": "0.0.11750811",
-      "evmAddress": "0x0000000000000000000000000000000000b34d9b",
+      "accountId": "0.0.11754701",
+      "evmAddress": "0x0000000000000000000000000000000000b35ccd",
       "associatedTokenIds": [
         "0.0.15058",
         "0.0.429274"
@@ -17,8 +17,8 @@
       "authority": "Funding reserve, spend limit enforcement, scheduled top-ups, operator pause"
     },
     "trader": {
-      "accountId": "0.0.11750812",
-      "evmAddress": "0x0000000000000000000000000000000000b34d9c",
+      "accountId": "0.0.11754702",
+      "evmAddress": "0x0000000000000000000000000000000000b35cce",
       "associatedTokenIds": [
         "0.0.15058",
         "0.0.429274"
@@ -26,8 +26,8 @@
       "authority": "Bounded x402 research purchases and bounded SaucerSwap execution"
     },
     "research": {
-      "accountId": "0.0.11750813",
-      "evmAddress": "0x0000000000000000000000000000000000b34d9d",
+      "accountId": "0.0.11754703",
+      "evmAddress": "0x0000000000000000000000000000000000b35ccf",
       "associatedTokenIds": [
         "0.0.15058",
         "0.0.429274"
@@ -56,5 +56,5 @@
     "quoterId": "0.0.1390002",
     "quoterAddress": "0x00000000000000000000000000000000001535b2"
   },
-  "verifiedAt": "2026-12-05T19:40:25.315Z"
+  "verifiedAt": "2026-12-06T01:30:43.339Z"
 }

@@ -314,7 +314,7 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
         res.end();
         return;
       }
-      writeJson(res, 200, options.manifest);
+      writeJson(res, 200, { ...options.manifest, stagingUrl: options.stagingUrl });
       return;
     }
 
