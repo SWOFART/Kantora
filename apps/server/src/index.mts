@@ -1,7 +1,10 @@
 import { createNewsReader } from './ingestion/news-feed.mts';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadServerConfig } from './config.mts';
+import { addressFromPrivateKey } from './evm/treasury-permit.mts';
+import { UNISWAP_V4_DEPLOYMENTS } from './evm/uniswap-v4-gateway.mts';
 import { createDbPool, createPgTransactionalClient } from './db/pool.mts';
 import { createKantoraHttpServer } from './http.mts';
 import { createHcsPublisher } from './hedera/decision-attestations.mts';
@@ -72,7 +75,16 @@ async function start(): Promise<void> {
   const researchPurchaseStore = new PostgresResearchPurchaseStore(dbClient);
   const decisions = new PostgresTraderDecisionStore(dbClient);
   const direct = new DirectXStore(dbClient);
-  const paused = () => config.operatorPaused;
+  const treasuryStore = new PostgresTreasuryStore(dbClient);
+  let operatorPaused = config.operatorPaused;
+  try {
+    if (!operatorPaused && await treasuryStore.anyScopePaused()) {
+      operatorPaused = true;
+    }
+  } catch {
+    // Table may be empty before first trader scope initialization.
+  }
+  const paused = () => operatorPaused;
 
   try {
     const seeded = await bootstrapConfiguredLiveSources({
@@ -188,6 +200,35 @@ async function start(): Promise<void> {
   const researchRecipient = config.research.recipientAccountId;
   const traderKey = process.env.HEDERA_TRADER_PRIVATE_KEY;
   const traderConfigSource = config.tradingConfigJson ?? config.tradingConfigPath;
+  let sepoliaFallback: {
+    hookAddress?: string;
+    hookExplorerUrl?: string;
+    hookedPoolId?: string;
+    deployerAddress?: string;
+    treasurySigner?: string;
+  } | undefined;
+  try {
+    const sepoliaDeployPath = resolve(REPO_ROOT, 'deployments', 'uniswap-v4-sepolia.json');
+    if (existsSync(sepoliaDeployPath)) {
+      const raw = JSON.parse(readFileSync(sepoliaDeployPath, 'utf8')) as {
+        deployerAddress?: string;
+        treasurySigner?: string;
+        hookedPoolId?: string;
+        contracts?: { hookAddress?: string; hookExplorerUrl?: string };
+      };
+      sepoliaFallback = {
+        ...(raw.contracts?.hookAddress ? { hookAddress: raw.contracts.hookAddress } : {}),
+        ...(raw.contracts?.hookExplorerUrl ? { hookExplorerUrl: raw.contracts.hookExplorerUrl } : {}),
+        ...(raw.hookedPoolId ? { hookedPoolId: raw.hookedPoolId } : {}),
+        ...(raw.deployerAddress ? { deployerAddress: raw.deployerAddress } : {}),
+        ...(raw.treasurySigner ? { treasurySigner: raw.treasurySigner } : {}),
+      };
+    }
+  } catch {
+    sepoliaFallback = undefined;
+  }
+
+  let hederaSettings: ReturnType<typeof parseTradingRuntimeConfig> | undefined;
   let hederaTrading: ManagedTradingRuntime | undefined;
   if (traderConfigSource !== undefined && config.hederaManifest.accountsProvisioned && traderKey && x402Service && keyRing) {
     try {
@@ -203,6 +244,7 @@ async function start(): Promise<void> {
               config.hederaManifest,
               keyRing.issuerId,
             );
+      hederaSettings = settings;
       hederaTrading = await createTradingRuntime({
         settings,
         db: dbClient, manifest: config.hederaManifest, events: ingestionStore, decisions,
@@ -218,10 +260,11 @@ async function start(): Promise<void> {
   const evmTraderKey = process.env.EVM_TRADER_PRIVATE_KEY?.trim() || process.env.SEPOLIA_TRADER_PRIVATE_KEY?.trim();
   const evmTreasurySignerKey = process.env.EVM_TREASURY_SIGNER_PRIVATE_KEY?.trim();
   const evmTraderConfigSource = config.evmTradingConfigJson ?? config.evmTradingConfigPath;
+  let evmSettings: ReturnType<typeof parseEvmTradingRuntimeConfig> | undefined;
   let evmTrading: ManagedTradingRuntime | undefined;
   if (evmTraderConfigSource !== undefined && evmTraderKey && x402Service && keyRing) {
     try {
-      const evmSettings =
+      const parsedEvm =
         config.evmTradingConfigJson !== undefined
           ? parseEvmTradingRuntimeConfig(
               JSON.parse(config.evmTradingConfigJson) as unknown,
@@ -233,8 +276,9 @@ async function start(): Promise<void> {
               config.hederaManifest,
               keyRing.issuerId,
             );
+      evmSettings = parsedEvm;
       evmTrading = await createEvmTradingRuntime({
-        settings: evmSettings,
+        settings: parsedEvm,
         db: dbClient,
         manifest: config.hederaManifest,
         events: ingestionStore,
@@ -277,7 +321,7 @@ async function start(): Promise<void> {
   const treasuryAccount = config.hederaManifest.accounts.treasury.accountId;
   const topUps = config.hederaManifest.accountsProvisioned && treasuryAccount !== null
     && topUpReserve && topUpCap && topUpDaily && topUpFee ? createTopUpRunner({
-      db: dbClient, treasury: new PostgresTreasuryStore(dbClient), reserve: topUpReserve,
+      db: dbClient, treasury: treasuryStore, reserve: topUpReserve,
       recipient: treasuryAccount, privateKey: process.env.KANTORA_TOPUP_RESERVE_PRIVATE_KEY,
       feeBaseUnits: topUpFee, perTransferBaseUnits: topUpCap, dailyBaseUnits: topUpDaily,
       mirrorUrl: config.hederaManifest.mirrorNodeUrl, paused,
@@ -318,7 +362,7 @@ async function start(): Promise<void> {
     pool,
     manifest: config.hederaManifest,
     pollIntervalMs: config.workerPollIntervalMs,
-    operatorPaused: config.operatorPaused,
+    operatorPaused,
     modules: [
       createResearchModule({
         ingestionRunner,
@@ -356,6 +400,72 @@ async function start(): Promise<void> {
     }),
   });
 
+  const safeAddressFromKey = (key: string | undefined): string | undefined => {
+    if (!key) return undefined;
+    try {
+      return addressFromPrivateKey(key);
+    } catch {
+      return undefined;
+    }
+  };
+  const parseUintField = (value: unknown, field: string): bigint | undefined => {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !/^\d{1,78}$/.test(value.trim())) {
+      throw new TypeError(`${field} must be a non-negative integer string`);
+    }
+    return BigInt(value.trim());
+  };
+  const sepoliaDeployment = UNISWAP_V4_DEPLOYMENTS['ethereum-sepolia'];
+
+  const getOwnerTraderStatus = async () => {
+    const scopes = await treasuryStore.listScopesWithBudgets(new Date());
+    const evmHookAddress = evmSettings?.quotes.execution.pool.hooks ?? sepoliaFallback?.hookAddress ?? null;
+    const evmPayer =
+      evmSettings?.payerEvmAddress
+      ?? safeAddressFromKey(evmTraderKey)
+      ?? sepoliaFallback?.deployerAddress
+      ?? null;
+    const treasurySigner =
+      safeAddressFromKey(evmTreasurySignerKey)
+      ?? sepoliaFallback?.treasurySigner
+      ?? null;
+    return {
+      paused: worker.isPaused(),
+      workerRunning: worker.getSnapshot().running,
+      venues: [
+        {
+          venue: 'saucerswap-v2',
+          network: `hedera-${config.hederaManifest.network}`,
+          configured: hederaTrading !== undefined,
+          payer: hederaSettings?.payer ?? config.hederaManifest.accounts.trader.accountId ?? null,
+          routerId: config.hederaManifest.saucerSwap.routerId,
+          hcsTopicId: hcsTopic ?? config.hcsTopicId ?? null,
+        },
+        {
+          venue: 'uniswap-v4',
+          network: evmSettings?.network ?? 'ethereum-sepolia',
+          configured: evmTrading !== undefined,
+          payer: evmPayer,
+          routerAddress: evmSettings?.universalRouterAddress ?? sepoliaDeployment?.universalRouter ?? null,
+          hookAddress: evmHookAddress,
+          hookExplorerUrl: evmHookAddress
+            ? `https://sepolia.etherscan.io/address/${evmHookAddress}`
+            : sepoliaFallback?.hookExplorerUrl ?? null,
+          poolId: sepoliaFallback?.hookedPoolId ?? null,
+          treasurySigner,
+        },
+      ],
+      agents: agentDirectory.listActive().map((agent) => ({
+        ensName: agent.ensName,
+        role: agent.role,
+        accountId: agent.bindings.accountId,
+        evmAddress: agent.bindings.evmAddress,
+        hcs14Uaid: agent.hcs14.uaid,
+      })),
+      scopes,
+    };
+  };
+
   const ownerSessions = createOwnerSessions(config.adminPassword);
   const server = createKantoraHttpServer({
     pool,
@@ -383,6 +493,38 @@ async function start(): Promise<void> {
         .filter((entry) => entry !== null),
       putDirectPolicy: (author, input) => direct.putPolicy(author, input, new Date()),
       getDirectPolicy: (author) => direct.getPolicy(author),
+      getOwnerTraderStatus,
+      setOwnerTraderPaused: async (nextPaused) => {
+        operatorPaused = nextPaused;
+        worker.setPaused(nextPaused);
+        await treasuryStore.setAllPaused(nextPaused);
+        return getOwnerTraderStatus();
+      },
+      updateOwnerTraderLimits: async (body) => {
+        const network = typeof body.network === 'string' ? body.network.trim() : '';
+        const payer = typeof body.payer === 'string' ? body.payer.trim() : '';
+        const asset = typeof body.asset === 'string' ? body.asset.trim() : '';
+        if (!network || !payer || !asset) {
+          throw new TypeError('network, payer, and asset are required');
+        }
+        const perActionLimit = parseUintField(body.perActionLimitBaseUnits, 'perActionLimitBaseUnits');
+        const dailyLimit = parseUintField(body.dailyLimitBaseUnits, 'dailyLimitBaseUnits');
+        const feeReserve = parseUintField(body.feeReserveBaseUnits, 'feeReserveBaseUnits');
+        const budget = await treasuryStore.updateBudgetLimits(
+          { network, payer },
+          asset,
+          {
+            ...(perActionLimit === undefined ? {} : { perActionLimit }),
+            ...(dailyLimit === undefined ? {} : { dailyLimit }),
+            ...(feeReserve === undefined ? {} : { feeReserve }),
+          },
+        );
+        if (budget === undefined) return undefined;
+        return {
+          budget,
+          scopes: await treasuryStore.listScopesWithBudgets(new Date()),
+        };
+      },
       ...(xClient === undefined
         ? {}
         : {
@@ -397,6 +539,7 @@ async function start(): Promise<void> {
           supportedHederaPools: config.supportedHederaPools,
           supportedEthereumPools: config.supportedEthereumPools,
           ethereumKnownAssets: DEFAULT_ETHEREUM_KNOWN_ASSETS,
+          publicBaseUrl: config.publicStagingUrl,
           ...(xClient === undefined
             ? {}
             : { fetchXPostById: (postId) => xClient.fetchPostById(postId) }),

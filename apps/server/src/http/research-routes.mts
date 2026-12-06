@@ -36,6 +36,9 @@ export interface ResearchHttpDependencies {
     auth: SourceAuthContext,
   ) => Promise<{ status: number; body: unknown }>;
   createTopUp?: (body: unknown) => Promise<unknown>;
+  getOwnerTraderStatus?: () => Promise<unknown>;
+  setOwnerTraderPaused?: (paused: boolean) => Promise<unknown>;
+  updateOwnerTraderLimits?: (body: Record<string, unknown>) => Promise<unknown>;
   ownerSessions?: OwnerSessions;
   resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
 }
@@ -147,6 +150,30 @@ export function createResearchHttpHandler(
       if (method === 'POST' && pathname === '/treasury/top-ups' && deps.createTopUp !== undefined) {
         await requireOwner(request);
         return jsonResponse(201, { topUp: await deps.createTopUp(await parseJsonBody(request)) });
+      }
+
+      if (method === 'GET' && pathname === '/owner/trader' && deps.getOwnerTraderStatus !== undefined) {
+        await requireOwner(request);
+        return jsonResponse(200, await deps.getOwnerTraderStatus());
+      }
+
+      if (method === 'POST' && pathname === '/owner/trader/pause' && deps.setOwnerTraderPaused !== undefined) {
+        await requireOwner(request);
+        const body = await parseJsonBody(request);
+        if (typeof body.paused !== 'boolean') {
+          throw new TypeError('body.paused must be a boolean');
+        }
+        return jsonResponse(200, await deps.setOwnerTraderPaused(body.paused));
+      }
+
+      if (method === 'PATCH' && pathname === '/owner/trader/limits' && deps.updateOwnerTraderLimits !== undefined) {
+        await requireOwner(request);
+        const body = await parseJsonBody(request);
+        const result = await deps.updateOwnerTraderLimits(body);
+        if (result === undefined) {
+          return jsonResponse(404, { code: 'TREASURY_SCOPE_NOT_FOUND', message: 'Treasury scope or asset budget not found' });
+        }
+        return jsonResponse(200, result);
       }
       // --- Public read-only Trusted Sources & Health routes ---
       if (method === 'GET' && pathname === '/sources') {

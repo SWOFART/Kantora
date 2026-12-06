@@ -46,6 +46,7 @@ export interface ManualImportDependencies {
   ethereumKnownAssets?: readonly (EventAssetRef & { address: string })[];
   knownExchangeAddresses?: Readonly<Record<string, string>>;
   fetchXPostById?: (postId: string) => Promise<XPostLookupResult>;
+  publicBaseUrl?: string;
   now?: () => Date;
 }
 
@@ -380,16 +381,34 @@ export async function handleManualImport(
     throw new TypeError('body.text must be 2000 characters or fewer');
   }
   const rawUrl = readOptionalNonEmptyString(body.url, 'body.url')?.trim();
+  const baseOrigin = (deps.publicBaseUrl ?? 'https://kantora.kapustazh.dev').replace(/\/+$/, '');
   const evidenceUrl =
     rawUrl === undefined
-      ? 'https://kantora.ikodo.dev/#/activity'
+      ? `${baseOrigin}/#/activity`
       : readHttpUrl(rawUrl, 'body.url');
   const assetSymbol =
     readOptionalNonEmptyString(body.assetSymbol, 'body.assetSymbol')?.trim().toUpperCase() ??
     'HBAR';
+  const requestedSourceId = readOptionalNonEmptyString(body.sourceId, 'body.sourceId')?.trim();
+  let manualSourceId = 'src:manual:live';
+  if (requestedSourceId !== undefined) {
+    const existingSource = await deps.trustedSources.getSource(requestedSourceId);
+    if (existingSource === undefined) {
+      return {
+        status: 404,
+        body: {
+          code: 'SOURCE_NOT_FOUND',
+          message: `Source "${requestedSourceId}" was not found`,
+        },
+      };
+    }
+    manualSourceId = existingSource.id;
+  }
 
-  const hash16 = (await sha256Hex(`${text}|${evidenceUrl}`)).slice(0, 16);
-  const manualSourceId = 'src:manual:live';
+  const hashInput = requestedSourceId === undefined
+    ? `${text}|${evidenceUrl}`
+    : `${manualSourceId}|${text}|${evidenceUrl}`;
+  const hash16 = (await sha256Hex(hashInput)).slice(0, 16);
   const eventCandidate: KantoraEvent = parseKantoraEvent({
     id: `evt:manual:live:${hash16}`,
     dataSource: 'live',

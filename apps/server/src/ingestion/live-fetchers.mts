@@ -39,7 +39,7 @@ import {
 
 export const DEFAULT_COINDESK_RSS_URL = 'https://www.coindesk.com/arc/outboundfeeds/rss/';
 export const DEFAULT_HEDERA_TESTNET_MIRROR_URL = 'https://testnet.mirrornode.hedera.com';
-export const DEFAULT_RSS_USER_AGENT = 'KantoraResearchBot/0.1 (+https://kantora.ikodo.dev)';
+export const DEFAULT_RSS_USER_AGENT = 'KantoraResearchBot/0.1 (+https://kantora.kapustazh.dev)';
 
 const MIN_RATE_LIMIT_BACKOFF_MS = 30_000;
 const DEFAULT_RATE_LIMIT_BACKOFF_MS = 120_000;

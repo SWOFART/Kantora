@@ -773,8 +773,10 @@ function outcomeLabel(outcome?: string): string {
 }
 
 export function ManualImportPanel({
+  xSources = [],
   onImported,
 }: {
+  xSources?: ManagedSource[]
   onImported: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -787,6 +789,7 @@ export function ManualImportPanel({
   const [walletAddress, setWalletAddress] = useState('')
   const [noteText, setNoteText] = useState('')
   const [noteUrl, setNoteUrl] = useState('')
+  const [noteSourceId, setNoteSourceId] = useState('')
   const [assetSymbol, setAssetSymbol] = useState('HBAR')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -812,6 +815,7 @@ export function ManualImportPanel({
         text: noteText.trim(),
         assetSymbol: assetSymbol.trim() || 'HBAR',
         ...(noteUrl.trim() ? { url: noteUrl.trim() } : {}),
+        ...(noteSourceId.trim() ? { sourceId: noteSourceId.trim() } : {}),
       }
     }
 
@@ -843,6 +847,7 @@ export function ManualImportPanel({
       setTxHash('')
       setNoteText('')
       setNoteUrl('')
+      setNoteSourceId('')
       onImported()
     } catch {
       setError('Could not reach the server.')
@@ -966,6 +971,24 @@ export function ManualImportPanel({
 
             {kind === 'unverified_text' && (
               <>
+                {xSources.length > 0 && (
+                  <label>
+                    Attach to watched X account (optional)
+                    <select
+                      value={noteSourceId}
+                      onChange={(event) => {
+                        setNoteSourceId(event.target.value)
+                      }}
+                    >
+                      <option value="">Standalone manual note</option>
+                      {xSources.map((src) => (
+                        <option key={src.id} value={src.id}>
+                          {src.handle ? `@${src.handle}` : src.label ?? src.id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
                   Observation note (kept unverified in Research)
                   <textarea

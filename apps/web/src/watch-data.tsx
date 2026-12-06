@@ -24,7 +24,15 @@ export type Health = {
     lastSuccessfulCycleAt?: string | null
     modules?: {
       research?: {details?: {xTimelineConfigured?: boolean; supportedPoolsCount?: number; x402Ready?: boolean}}
-      trader?: {state: string; details?: { tradingConfigured?: boolean; recordedDecisions?: number; accountId?: string | null }}
+      trader?: {
+        state: string
+        details?: {
+          tradingConfigured?: boolean
+          recordedDecisions?: number
+          accountId?: string | null
+          executionVenues?: string[]
+        }
+      }
     }
   }
   ingestion?: {summary: {total: number; healthy: number; stale: number; degraded: number}}
@@ -46,6 +54,8 @@ export function SystemStatusStrip({health}: {health?: Health}) {
 
 export function networkName(network: string) {
   if (network === 'hedera-testnet') return 'Hedera Testnet'
+  if (network === 'hedera-mainnet') return 'Hedera Mainnet'
   if (network === 'ethereum-mainnet') return 'Ethereum Mainnet'
+  if (network === 'ethereum-sepolia' || network === 'sepolia') return 'Ethereum Sepolia'
   return network
 }

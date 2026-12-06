@@ -65,7 +65,7 @@ export function AdminSources({group}: {group: Group}) {
       {(group === 'wallets' || group === 'x') && (
         <LinkAttributionPanel xSources={xSources} walletSources={walletSources} onLinked={refresh}/>
       )}
-      {group !== 'news' && <ManualImportPanel onImported={refresh}/>}
+      {group !== 'news' && <ManualImportPanel xSources={xSources} onImported={refresh}/>}
       {list.map(source => {
           const state = details.data?.sources.find(item => item.sourceId === source.id)
           const relatedLinks = links.data?.links.filter(

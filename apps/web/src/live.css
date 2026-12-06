@@ -463,3 +463,67 @@ details[open] summary > svg { transform: rotate(180deg); }
   .news-row > svg { grid-area: 1 / 2 / 3 / 3; }
   .offer-heading { flex-wrap: wrap; }
 }
+
+.source-activity {
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.source-activity h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 640;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.source-activity-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.source-activity-item {
+  display: grid;
+  gap: 3px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.source-activity-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.source-activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.admin-control-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+}
+.admin-control-meta {
+  display: grid;
+  gap: 3px;
+}
+.admin-budget-card {
+  display: grid;
+  gap: 10px;
+}
+.admin-budget-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 18px 16px;
+}
+

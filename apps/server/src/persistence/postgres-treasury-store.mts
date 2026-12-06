@@ -118,6 +118,23 @@ async function findReservation(tx: SqlQueryExecutor, key: IntentKey): Promise<In
   return row;
 }
 
+export interface TreasuryBudgetSummary {
+  asset: string;
+  confirmedBalanceBaseUnits: string;
+  feeReserveBaseUnits: string;
+  perActionLimitBaseUnits: string;
+  dailyLimitBaseUnits: string;
+  reservedBaseUnits: string;
+  spentTodayBaseUnits: string;
+}
+
+export interface TreasuryScopeSummary {
+  network: string;
+  payer: string;
+  operatorPaused: boolean;
+  budgets: TreasuryBudgetSummary[];
+}
+
 export class PostgresTreasuryStore {
   readonly #db: TransactionalSqlClient;
 
@@ -356,5 +373,161 @@ export class PostgresTreasuryStore {
       );
       return settled;
     });
+  }
+
+  async listScopesWithBudgets(now: Date): Promise<TreasuryScopeSummary[]> {
+    const scopeRows = await this.#db.query<{ network: string; payer: string; operator_paused: boolean }>(
+      'SELECT network, payer, operator_paused FROM treasury_funding_scopes ORDER BY network, payer',
+    );
+    if (scopeRows.rows.length === 0) return [];
+
+    const budgetRows = await this.#db.query<BudgetRow & { network: string; payer: string }>(
+      `SELECT network, payer, asset, confirmed_balance::text, fee_reserve::text,
+              per_action_limit::text, daily_limit::text
+       FROM treasury_asset_budgets ORDER BY network, payer, asset`,
+    );
+    const dayPrefix = now.toISOString().slice(0, 10);
+    const intentRows = await this.#db.query<Pick<
+      IntentRow,
+      | 'network'
+      | 'payer'
+      | 'asset'
+      | 'fee_asset'
+      | 'status'
+      | 'reserved_amount_base_units'
+      | 'expected_fee_base_units'
+      | 'actual_debit_base_units'
+      | 'actual_fee_base_units'
+      | 'settled_at'
+    >>(
+      `SELECT network, payer, asset, fee_asset, status,
+              reserved_amount_base_units, expected_fee_base_units,
+              actual_debit_base_units, actual_fee_base_units, settled_at
+       FROM treasury_intents
+       WHERE status IN ('reserved', 'pending')
+          OR settled_at >= date_trunc('day', $1::timestamptz, 'UTC')`,
+      [now.toISOString()],
+    );
+
+    const reservedByAsset = new Map<string, bigint>();
+    const spentByAsset = new Map<string, bigint>();
+    const mapKey = (network: string, payer: string, asset: string) => `${network}\0${payer}\0${asset}`;
+
+    for (const row of intentRows.rows) {
+      if (row.status === 'reserved' || row.status === 'pending') {
+        const k = mapKey(row.network, row.payer, row.asset);
+        reservedByAsset.set(k, (reservedByAsset.get(k) ?? 0n) + BigInt(row.reserved_amount_base_units));
+        if (row.fee_asset !== null && row.expected_fee_base_units !== null) {
+          const fk = mapKey(row.network, row.payer, row.fee_asset);
+          reservedByAsset.set(fk, (reservedByAsset.get(fk) ?? 0n) + BigInt(row.expected_fee_base_units));
+        }
+        continue;
+      }
+      if (row.settled_at !== null) {
+        const settledIso = new Date(row.settled_at).toISOString();
+        if (settledIso.startsWith(dayPrefix)) {
+          if (row.status === 'confirmed' && row.actual_debit_base_units !== null) {
+            const k = mapKey(row.network, row.payer, row.asset);
+            spentByAsset.set(k, (spentByAsset.get(k) ?? 0n) + BigInt(row.actual_debit_base_units));
+          }
+          if (row.fee_asset !== null && row.actual_fee_base_units !== null) {
+            const fk = mapKey(row.network, row.payer, row.fee_asset);
+            spentByAsset.set(fk, (spentByAsset.get(fk) ?? 0n) + BigInt(row.actual_fee_base_units));
+          }
+        }
+      }
+    }
+
+    return scopeRows.rows.map((scope) => ({
+      network: scope.network,
+      payer: scope.payer,
+      operatorPaused: scope.operator_paused,
+      budgets: budgetRows.rows
+        .filter((b) => b.network === scope.network && b.payer === scope.payer)
+        .map((b) => {
+          const k = mapKey(scope.network, scope.payer, b.asset);
+          return {
+            asset: b.asset,
+            confirmedBalanceBaseUnits: b.confirmed_balance,
+            feeReserveBaseUnits: b.fee_reserve,
+            perActionLimitBaseUnits: b.per_action_limit,
+            dailyLimitBaseUnits: b.daily_limit,
+            reservedBaseUnits: String(reservedByAsset.get(k) ?? 0n),
+            spentTodayBaseUnits: String(spentByAsset.get(k) ?? 0n),
+          };
+        }),
+    }));
+  }
+
+  async updateBudgetLimits(
+    scope: Scope,
+    asset: string,
+    update: { perActionLimit?: bigint; dailyLimit?: bigint; feeReserve?: bigint },
+    now: Date = new Date(),
+  ): Promise<TreasuryBudgetSummary | undefined> {
+    if (
+      update.perActionLimit === undefined
+      && update.dailyLimit === undefined
+      && update.feeReserve === undefined
+    ) {
+      throw new TypeError('Specify at least one limit field to update');
+    }
+
+    const updated = await this.#db.withTransaction(async (tx) => {
+      const locked = await tx.query<{ operator_paused: boolean }>(
+        'SELECT operator_paused FROM treasury_funding_scopes WHERE network = $1 AND payer = $2 FOR UPDATE',
+        scopeParams(scope),
+      );
+      if (locked.rows.length === 0) return undefined;
+
+      const existing = await tx.query<BudgetRow>(
+        `SELECT asset, confirmed_balance::text, fee_reserve::text, per_action_limit::text, daily_limit::text
+         FROM treasury_asset_budgets WHERE network = $1 AND payer = $2 AND asset = $3`,
+        [...scopeParams(scope), asset],
+      );
+      const row = existing.rows.at(0);
+      if (row === undefined) return undefined;
+
+      const nextFeeReserve = update.feeReserve ?? BigInt(row.fee_reserve);
+      const nextPerAction = update.perActionLimit ?? BigInt(row.per_action_limit);
+      const nextDaily = update.dailyLimit ?? BigInt(row.daily_limit);
+
+      if (nextFeeReserve < 0n || nextPerAction < 0n || nextDaily < 0n) {
+        throw new TypeError('Treasury limits must be non-negative integers');
+      }
+      if (nextPerAction > nextDaily) {
+        throw new TypeError('Per-action limit cannot exceed daily limit');
+      }
+
+      await tx.query(
+        `UPDATE treasury_asset_budgets
+         SET fee_reserve = $4::numeric, per_action_limit = $5::numeric, daily_limit = $6::numeric
+         WHERE network = $1 AND payer = $2 AND asset = $3`,
+        [...scopeParams(scope), asset, String(nextFeeReserve), String(nextPerAction), String(nextDaily)],
+      );
+
+      return true;
+    });
+
+    if (updated !== true) return undefined;
+    const scopes = await this.listScopesWithBudgets(now);
+    return scopes
+      .find((entry) => entry.network === scope.network && entry.payer === scope.payer)
+      ?.budgets.find((entry) => entry.asset === asset);
+  }
+
+  async setAllPaused(paused: boolean): Promise<number> {
+    const { rows } = await this.#db.query<{ payer: string }>(
+      'UPDATE treasury_funding_scopes SET operator_paused = $1 RETURNING payer',
+      [paused],
+    );
+    return rows.length;
+  }
+
+  async anyScopePaused(): Promise<boolean> {
+    const { rows } = await this.#db.query<{ operator_paused: boolean }>(
+      'SELECT operator_paused FROM treasury_funding_scopes WHERE operator_paused = TRUE LIMIT 1',
+    );
+    return rows.length > 0;
   }
 }

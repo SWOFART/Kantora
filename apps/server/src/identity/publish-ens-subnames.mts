@@ -157,7 +157,7 @@ async function main(): Promise<void> {
         for (const key of new Set(keys)) {
           const expected = ensName === agent.ensName && agent.allowedKeys.includes(key);
           const data = RESOLVER_WRITE.encodeFunctionData('setText', [
-            dnsEncode(ensName), key, 'https://kantora.ikodo.dev',
+            dnsEncode(ensName), key, 'https://kantora.kapustazh.dev',
           ]);
           let allowed = true;
           try {
