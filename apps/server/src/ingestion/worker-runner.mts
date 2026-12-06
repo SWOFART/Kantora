@@ -6,6 +6,7 @@ import {
 } from './ethereum-client.mts';
 import type { DurableIngestionStore, SourceHealthState } from './event-store.mts';
 import {
+  COINDESK_RSS_FRESHNESS_MS,
   createHederaMirrorClient,
   pollCoinDeskRssSource,
   pollHederaWalletSource,
@@ -209,6 +210,7 @@ export function createDurableIngestionRunner(options: DurableIngestionRunnerOpti
               fetchImpl: timedFetch,
               cache: rssCache,
             });
+            if (outcome.notDue) return outcome;
             log({
               event: 'ingestion_source_polled',
               timestamp: new Date().toISOString(),
@@ -366,7 +368,7 @@ export function createDurableIngestionRunner(options: DurableIngestionRunnerOpti
         }
       }
 
-      const outcomes = await runIsolatedIngestionCycle(pollers);
+      const outcomes = (await runIsolatedIngestionCycle(pollers)).filter(outcome => !outcome.notDue);
       let healthyCount = 0;
       let degradedCount = 0;
       let totalInserted = 0;
@@ -436,6 +438,9 @@ export function evaluateSourceFreshness(options: {
       continue;
     }
     const isUnpolledX = reg?.kind === 'x_profile' && options.xPollingEnabled === false;
+    const staleThresholdMs = reg?.kind === 'official_feed' && reg.provider === 'coindesk_rss'
+      ? Math.max(options.staleThresholdMs, COINDESK_RSS_FRESHNESS_MS)
+      : options.staleThresholdMs;
     const cur = cursorById.get(sourceId);
     const lastSuccessAt = cur?.lastSuccessAt ?? null;
     const ageMs =
@@ -444,7 +449,7 @@ export function evaluateSourceFreshness(options: {
     let freshness: SourceFreshnessState;
     if (lastSuccessAt === null) {
       freshness = 'never_succeeded';
-    } else if (ageMs !== null && ageMs > options.staleThresholdMs) {
+    } else if (ageMs !== null && ageMs > staleThresholdMs) {
       freshness = 'stale';
     } else {
       freshness = 'fresh';
@@ -456,7 +461,7 @@ export function evaluateSourceFreshness(options: {
     } else if (
       !isUnpolledX &&
       (freshness === 'stale' ||
-        (freshness === 'never_succeeded' && options.nowMs - options.startedAtMs > options.staleThresholdMs))
+        (freshness === 'never_succeeded' && options.nowMs - options.startedAtMs > staleThresholdMs))
     ) {
       status = 'stale';
     } else {
