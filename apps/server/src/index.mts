@@ -44,7 +44,10 @@ import {
 } from './research/runtime-bootstrap.mts';
 import { ResearchX402Service } from './research/x402-service.mts';
 import { DirectXStore } from './trader/direct-x.mts';
-import { loadTradingRuntimeConfig } from './trader/runtime-config.mts';
+import {
+  loadTradingRuntimeConfig,
+  parseTradingRuntimeConfig,
+} from './trader/runtime-config.mts';
 import { createTradingRuntime } from './trader/runtime.mts';
 import { createTopUpRunner } from './treasury/top-ups.mts';
 import { createKantoraWorker } from './worker.mts';
@@ -176,17 +179,31 @@ async function start(): Promise<void> {
 
   const researchRecipient = config.research.recipientAccountId;
   const traderKey = process.env.HEDERA_TRADER_PRIVATE_KEY;
+  const traderConfigSource = config.tradingConfigJson ?? config.tradingConfigPath;
   let trading: Awaited<ReturnType<typeof createTradingRuntime>> | undefined;
-  if (config.tradingConfigPath && config.hederaManifest.accountsProvisioned && traderKey && x402Service && keyRing) {
+  if (traderConfigSource !== undefined && config.hederaManifest.accountsProvisioned && traderKey && x402Service && keyRing) {
     try {
+      const settings =
+        config.tradingConfigJson !== undefined
+          ? parseTradingRuntimeConfig(
+              JSON.parse(config.tradingConfigJson) as unknown,
+              config.hederaManifest,
+              keyRing.issuerId,
+            )
+          : loadTradingRuntimeConfig(
+              traderConfigSource,
+              config.hederaManifest,
+              keyRing.issuerId,
+            );
       trading = await createTradingRuntime({
-        settings: loadTradingRuntimeConfig(config.tradingConfigPath, config.hederaManifest, keyRing.issuerId),
+        settings,
         db: dbClient, manifest: config.hederaManifest, events: ingestionStore, decisions,
         traderPrivateKey: traderKey, x402: x402Service, keyRing, paused,
         benefitToken: process.env.KANTORA_BENEFIT_API_TOKEN,
       });
-    } catch {
-      console.error(JSON.stringify({ event: 'trading_init_unavailable' }));
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'unknown_error';
+      console.error(JSON.stringify({ event: 'trading_init_unavailable', reason }));
     }
   }
   const hcsTopic = process.env.KANTORA_HCS_TOPIC_ID;

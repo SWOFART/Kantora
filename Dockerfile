@@ -44,4 +44,4 @@ EXPOSE 4100
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
   CMD ["/usr/local/bin/kantora-healthcheck"]
 
-CMD ["node", "apps/server/src/index.mts"]
+CMD ["sh", "-c", "node apps/server/src/db/migrate.mts && exec node apps/server/src/index.mts"]
