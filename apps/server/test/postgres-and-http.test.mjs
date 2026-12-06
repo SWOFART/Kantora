@@ -22,6 +22,23 @@ import {
 } from '../src/research/signer.mts';
 import { ResearchX402Service } from '../src/research/x402-service.mts';
 
+test('the watchlist excludes existing Kantora wallets and rejects adding them again', async () => {
+  const db = createFakePostgresDb();
+  const owner = { role: 'owner', actorId: 'owner-test' };
+  const priorStore = new PostgresTrustedSourceStore(db);
+  const ownWallet = {dataSource: 'live', network: 'hedera-testnet', address: '0.0.11749713'};
+  const existing = await priorStore.addWalletSource(ownWallet, owner);
+  const external = await priorStore.addWalletSource({
+    dataSource: 'live', network: 'ethereum-mainnet', address: '0x6cd66dbdfe289ab83d7311b668ada83a12447e21',
+  }, owner);
+  const store = new PostgresTrustedSourceStore(db, new Set([ownWallet.address]));
+
+  assert.deepEqual(await store.listSources('live'), [external]);
+  assert.equal(await store.getSource(existing.id), undefined);
+  await assert.rejects(store.addWalletSource(ownWallet, owner), /belongs to Kantora/);
+  assert.deepEqual(await priorStore.getSource(existing.id), existing);
+});
+
 function createFakePostgresDb() {
   const sources = new Map();
   const links = new Map();
@@ -50,6 +67,12 @@ function createFakePostgresDb() {
       if (normalized.startsWith('SELECT payload FROM trusted_sources WHERE id = $1')) {
         const found = sources.get(`id:${String(params[0])}`);
         return Promise.resolve({ rows: found ? [{ payload: found }] : [] });
+      }
+      if (normalized.startsWith('SELECT payload FROM trusted_sources ')) {
+        const rows = [...sources].filter(([key, source]) =>
+          key.startsWith('id:') && (params[0] === undefined || source.dataSource === params[0]),
+        ).map(([, payload]) => ({payload}));
+        return Promise.resolve({ rows });
       }
       if (normalized.startsWith('UPDATE trusted_sources SET payload =')) {
         const [id, enabled, updatedAt] = params;

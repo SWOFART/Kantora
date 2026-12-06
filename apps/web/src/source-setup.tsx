@@ -8,34 +8,32 @@ export const sourceSetup = {
 } as const
 
 export type SourceGroup = keyof typeof sourceSetup
-export const coindeskFeed = 'https://www.coindesk.com/arc/outboundfeeds/rss/'
+const coindeskFeed = 'https://www.coindesk.com/arc/outboundfeeds/rss/'
 
 export function SourceSetup({
   group,
   open,
-  feedAdded,
+  wallet,
   xAutoResolve = false,
   onCancel,
   onAdded,
 }: {
   group: SourceGroup
   open: boolean
-  feedAdded: boolean
+  wallet?: {address: string; label: string}
   xAutoResolve?: boolean
   onCancel: () => void
   onAdded: () => void
 }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [newsMode, setNewsMode] = useState<'coindesk' | 'custom'>(feedAdded ? 'custom' : 'coindesk')
   const config = sourceSetup[group]
   const form = useRef<HTMLFormElement>(null)
   useEffect(() => {
     if (open) {
-      setNewsMode(feedAdded ? 'custom' : 'coindesk')
-      form.current?.querySelector<HTMLElement>('input, select:not(:disabled), button')?.focus({ preventScroll: true })
+      form.current?.querySelector<HTMLElement>('input, select:not(:disabled), button')?.focus({ preventScroll: wallet === undefined })
     }
-  }, [open, feedAdded])
+  }, [open, wallet])
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -47,17 +45,19 @@ export function SourceSetup({
     }
     let body: Record<string, unknown>
     if (group === 'wallets') {
-      body = { network: value('network'), address: value('address') }
+      const label = value('label')
+      body = { network: 'ethereum-mainnet', address: value('address'), ...(label ? {label} : {}) }
     } else if (group === 'x') {
       const xUserId = value('xUserId')
       body = xUserId ? { handle: value('handle'), xUserId } : { handle: value('handle') }
-    } else if (newsMode === 'coindesk') {
-      body = { provider: 'coindesk_rss', feedUrl: coindeskFeed, label: 'CoinDesk Official RSS' }
     } else {
+      const feedUrl = value('feedUrl')
+      const label = value('feedLabel')
+      const isCoinDesk = feedUrl.replace(/\/$/, '') === coindeskFeed.slice(0, -1)
       body = {
-        provider: 'official_feed',
-        feedUrl: value('customFeedUrl'),
-        ...(value('customFeedLabel') ? { label: value('customFeedLabel') } : {}),
+        provider: isCoinDesk ? 'coindesk_rss' : 'official_feed',
+        feedUrl: isCoinDesk ? coindeskFeed : feedUrl,
+        ...(label ? { label } : {}),
       }
     }
 
@@ -71,7 +71,7 @@ export function SourceSetup({
         body: JSON.stringify(body),
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Your admin session ended. Sign in again.')
+        setError('Your operator session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -107,25 +107,21 @@ export function SourceSetup({
         {group === 'wallets' && (
           <>
             <label>
-              Blockchain
-              <select name="network" defaultValue="hedera-testnet" required>
-                <option value="hedera-testnet">Hedera Testnet</option>
-                <option value="ethereum-mainnet">Ethereum Mainnet</option>
-              </select>
-            </label>
-            <label>
-              Wallet address or account ID
+              Ethereum Mainnet address
               <input
                 name="address"
-                placeholder="0.0.123456 or 0x…"
-                pattern="(0\.0\.[1-9][0-9]*|0x[a-fA-F0-9]{40})"
-                title="Hedera account ID (0.0.123456) or Ethereum address (0x...)"
+                defaultValue={wallet?.address}
+                placeholder="0x…"
+                pattern="0x[a-fA-F0-9]{40}"
+                title="Ethereum address starting with 0x and followed by 40 hexadecimal characters"
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
                 required
               />
             </label>
+            <label>Label (optional)<input name="label" defaultValue={wallet?.label} /></label>
+            <p className="source-form-note">Monitoring reads public chain data. Trades use testnets.</p>
           </>
         )}
         {group === 'x' && (
@@ -156,37 +152,13 @@ export function SourceSetup({
         {group === 'news' && (
           <>
             <label>
-              Feed type
-              <select
-                name="feedMode"
-                value={newsMode}
-                onChange={(event) => {
-                  setNewsMode(event.target.value === 'custom' ? 'custom' : 'coindesk')
-                }}
-              >
-                <option value="coindesk" disabled={feedAdded}>
-                  CoinDesk RSS{feedAdded ? ' · Already added' : ''}
-                </option>
-                <option value="custom">Custom Web3 / DAO RSS feed</option>
-              </select>
+              Research feed URL
+              <input name="feedUrl" type="url" placeholder="https://gov.uniswap.org/latest.rss" required />
             </label>
-            {newsMode === 'custom' && (
-              <>
-                <label>
-                  Feed URL
-                  <input
-                    name="customFeedUrl"
-                    type="url"
-                    placeholder="https://gov.uniswap.org/latest.rss"
-                    required
-                  />
-                </label>
-                <label>
-                  Feed label (optional)
-                  <input name="customFeedLabel" placeholder="Uniswap DAO Governance" />
-                </label>
-              </>
-            )}
+            <label>
+              Publisher (optional)
+              <input name="feedLabel" placeholder="Uniswap Governance" />
+            </label>
           </>
         )}
         {pending && <WaitProgress label="Adding source…" />}

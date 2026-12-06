@@ -120,9 +120,15 @@ function toIsoOrNull(value: string | Date | null | undefined): string | null {
 
 export class PostgresTrustedSourceStore implements TrustedSourceStore {
   readonly #db: SqlQueryExecutor;
+  readonly #excludedWallets: ReadonlySet<string>;
 
-  constructor(db: SqlQueryExecutor) {
+  constructor(db: SqlQueryExecutor, excludedWallets: ReadonlySet<string> = new Set()) {
     this.#db = db;
+    this.#excludedWallets = excludedWallets;
+  }
+
+  #visible(source: TrustedSource): boolean {
+    return source.kind !== 'wallet' || !this.#excludedWallets.has(normalizeChainAddress(source.address));
   }
 
   async addXProfileSource(
@@ -176,6 +182,9 @@ export class PostgresTrustedSourceStore implements TrustedSourceStore {
     const address = normalizeChainAddress(
       readWalletOrTokenAddress(input.address, 'input.address'),
     );
+    if (this.#excludedWallets.has(address)) {
+      throw new TypeError('This address belongs to Kantora or its trading infrastructure. Watch an external wallet instead.');
+    }
     const now = resolveIsoNow(input.now);
     const identityKey = `${network}:${address}`;
     const id = `src:wallet:${dataSource}:${identityKey}`;
@@ -303,7 +312,9 @@ export class PostgresTrustedSourceStore implements TrustedSourceStore {
       [sourceId],
     );
     const row = result.rows.at(0);
-    return row === undefined ? undefined : parseTrustedSource(parseJsonColumn(row.payload));
+    if (row === undefined) return undefined;
+    const source = parseTrustedSource(parseJsonColumn(row.payload));
+    return this.#visible(source) ? source : undefined;
   }
 
   async setSourceEnabled(
@@ -353,7 +364,8 @@ export class PostgresTrustedSourceStore implements TrustedSourceStore {
             'SELECT payload FROM trusted_sources WHERE data_source = $1 ORDER BY created_at ASC',
             [dataSource],
           );
-    return result.rows.map((row) => parseTrustedSource(parseJsonColumn(row.payload)));
+    return result.rows.map((row) => parseTrustedSource(parseJsonColumn(row.payload)))
+      .filter(source => this.#visible(source));
   }
 
   async listAttributionLinks(

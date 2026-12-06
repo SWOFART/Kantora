@@ -364,6 +364,11 @@ test('unconfigured Research x402 and key ring routes return explicit HTTP 503 un
 test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /sources/x, GET purchase-policy, and preserves GET /sources/health', async (t) => {
   const trustedSources = new InMemoryTrustedSourceStore();
   const ingestionStore = new InMemoryDurableIngestionStore();
+  await ingestionStore.recordSourceFailure({
+    sourceId: 'src:wallet:live:hedera-testnet:0.0.11749713',
+    failedAt: '2026-12-05T10:00:00Z',
+    errorMessage: 'Old monitor failure',
+  });
   const policyByAuthor = new Map();
 
   const ownerSessions = createOwnerSessions('owner-secret');
@@ -440,7 +445,7 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
   const healthRes = await globalThis.fetch(`${base}/sources/health`, { headers: ownerHeaders });
   assert.equal(healthRes.status, 200);
   const healthBody = await healthRes.json();
-  assert.ok(Array.isArray(healthBody.sources));
+  assert.deepEqual(healthBody.sources, []);
 
   // Unauthenticated handle-only POST /sources/x is rejected.
   const unauthCreate = await globalThis.fetch(`${base}/sources/x`, {

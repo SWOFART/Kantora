@@ -166,7 +166,7 @@ export function toEventRead(
     summary: event.summary,
     publishedAt: event.publishedAt,
     asset: event.asset,
-    ...('permalink' in event.evidence && event.sourceId.startsWith('src:x:')
+    ...('permalink' in event.evidence && event.evidence.provider === 'x_timeline'
       ? { postUrl: event.evidence.permalink } : {}),
     ...(event.provenance === undefined ? {} : { provenance: event.provenance }),
     ...(linkedEvidence !== undefined && linkedEvidence.length > 0 ? { linkedEvidence } : {}),
