@@ -2,6 +2,8 @@
 
 **Autonomous multi-agent DeFi market intelligence, x402 paid signal commerce, and Treasury-gated execution across Hedera Testnet (SaucerSwap V2 + HCS) and Ethereum Sepolia (Uniswap v4 `KantoraTreasuryGateHook` + ENSv2).**
 
+![Kantora: From signal to swap](docs/assets/cover.png)
+
 - **Live Deployment:** https://kantora.kapustazh.dev
 - **Operator Console (`/operator`, alias `/admin`):** https://kantora.kapustazh.dev/operator
 - **Machine-Readable Agent Entry (`/llms.txt`):** https://kantora.kapustazh.dev/llms.txt
