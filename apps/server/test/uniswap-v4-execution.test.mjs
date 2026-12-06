@@ -32,10 +32,12 @@ import { InMemoryDurableIngestionStore } from '../src/ingestion/event-store.mts'
 import { generateEd25519KeyPair } from '../src/research/signer.mts';
 import { createUniswapV4LiveQuoteProvider, uniswapPoolId } from '../src/trader/live-quotes.mts';
 import { readMarketQuotes } from '../src/trader/market-quotes.mts';
+import { matchesMarketAsset } from '../src/trader/paid-research-checks.mts';
 import { runPaidResearchTrade } from '../src/trader/paid-research-trader.mts';
 import { projectDecisionEvidence } from '../src/trader/decision-evidence.mts';
 import { parseEvmTradingRuntimeConfig } from '../src/trader/runtime-config.mts';
 import { createMultiVenueTradingRuntime } from '../src/trader/runtime.mts';
+import { createEvmTestnetBenefitEstimator } from '../src/trader/testnet-benefit.mts';
 import { reserveIntent, reconcileReservation, stageSigning } from '../src/treasury/reservations.mts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -858,4 +860,140 @@ test('parseEvmTradingRuntimeConfig parses example Sepolia Uniswap v4 config clea
   assert.equal(parsed.trade.market.uniswapExecution?.network, 'ethereum-sepolia');
   assert.equal(parsed.inputAssetKey, 'ETH');
   assert.ok(parsed.limits.has('ETH'));
+
+  const withReward = {
+    ...example,
+    testnetReward: {
+      commitment: 'kantora-sepolia-test',
+      grossBenefitBaseUnits: '5000000',
+    },
+  };
+  delete withReward.benefitUrl;
+  const parsedReward = parseEvmTradingRuntimeConfig(withReward, manifest, 'kantora-research-testnet');
+  assert.equal(parsedReward.benefitUrl, undefined);
+  assert.deepEqual(parsedReward.testnetReward, {
+    commitment: 'kantora-sepolia-test',
+    grossBenefitBaseUnits: '5000000',
+  });
+});
+
+test('matchesMarketAsset maps canonical Ethereum Mainnet observation assets to Sepolia Uniswap v4 markets', () => {
+  const sepoliaUsdc = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
+  const sepoliaWeth = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
+  const usdcMarket = {
+    direction: 'BUY',
+    executionVenue: 'uniswap-v4',
+    reference: { network: 'ethereum-sepolia', chainId: 11155111, poolId: 'ref', input: { address: ZeroAddress, decimals: 18 }, output: { address: sepoliaUsdc, decimals: 6 } },
+    saucerSwap: { network: 'ethereum-sepolia', chainId: 11155111, poolId: 'exec', input: { address: ZeroAddress, decimals: 18 }, output: { address: sepoliaUsdc, decimals: 6 } },
+    uniswapExecution: { network: 'ethereum-sepolia', chainId: 11155111, poolId: 'exec', input: { address: ZeroAddress, decimals: 18 }, output: { address: sepoliaUsdc, decimals: 6 } },
+  };
+  const ethMarket = {
+    ...usdcMarket,
+    reference: { ...usdcMarket.reference, input: { address: sepoliaUsdc, decimals: 6 }, output: { address: ZeroAddress, decimals: 18 } },
+    saucerSwap: { ...usdcMarket.saucerSwap, input: { address: sepoliaUsdc, decimals: 6 }, output: { address: ZeroAddress, decimals: 18 } },
+    uniswapExecution: { ...usdcMarket.uniswapExecution, input: { address: sepoliaUsdc, decimals: 6 }, output: { address: ZeroAddress, decimals: 18 } },
+  };
+  const wethMarket = {
+    ...usdcMarket,
+    uniswapExecution: { ...usdcMarket.uniswapExecution, input: { address: sepoliaUsdc, decimals: 6 }, output: { address: sepoliaWeth, decimals: 18 } },
+  };
+
+  assert.equal(matchesMarketAsset({ symbol: 'USDC', network: 'ethereum-mainnet', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', decimals: 6 }, usdcMarket), true);
+  assert.equal(matchesMarketAsset({ symbol: 'USDT', network: 'ethereum-mainnet', address: '0xdac17f958d2ee523a2206206994597c13d831ec7', decimals: 6 }, usdcMarket), false);
+  assert.equal(matchesMarketAsset({ symbol: 'USDC', network: 'ethereum-mainnet', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', decimals: 18 }, usdcMarket), false);
+  assert.equal(matchesMarketAsset({ symbol: 'USDC', network: 'hedera-testnet', address: '0.0.429274', decimals: 6 }, usdcMarket), false);
+
+  assert.equal(matchesMarketAsset({ symbol: 'WETH', network: 'ethereum-mainnet', address: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', decimals: 18 }, ethMarket), true);
+  assert.equal(matchesMarketAsset({ symbol: 'ETH', network: 'ethereum-mainnet', decimals: 18 }, ethMarket), true);
+  assert.equal(matchesMarketAsset({ symbol: 'WETH', network: 'ethereum-mainnet', address: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', decimals: 18 }, wethMarket), true);
+  assert.equal(matchesMarketAsset({ symbol: 'USDC', network: 'ethereum-mainnet', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', decimals: 6 }, ethMarket), false);
+});
+
+test('createEvmTestnetBenefitEstimator evaluates Sepolia quotes + Kraken ETHUSD/USDCUSD and rejects invalid states', async () => {
+  const nowIso = '2026-12-06T10:00:10.000Z';
+  const nowMs = Date.parse(nowIso);
+  const estimator = createEvmTestnetBenefitEstimator({
+    outputAsset: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238',
+    referencePoolId: '0xrefpool',
+    executionPoolId: '0xexecpool',
+    grossBenefitBaseUnits: '5000000',
+    commitment: 'test-commitment',
+    maxReferenceShortfallBps: 750,
+    maxQuoteAgeMs: 45_000,
+    nowMs: () => nowMs,
+    fetchImpl: async () => new globalThis.Response(JSON.stringify({
+      error: [],
+      result: {
+        XETHZUSD: { b: ['1400.00000'] },
+        USDCUSD: { a: ['1.00000000'] },
+      },
+    }), { status: 200, headers: { date: 'Sun, 06 Dec 2026 10:00:05 GMT' } }),
+  });
+
+  const estimate = await estimator({
+    eventId: 'evt:evm:live:0x123:0',
+    outputAsset: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238',
+    paymentAsset: '0.0.429274',
+    priceBaseUnits: '50000',
+    minimumOutBaseUnits: '400000',
+    snapshots: {
+      reference: {
+        route: { chainId: 11155111, poolId: '0xrefpool' },
+        observedAt: '2026-12-06T10:00:05.000Z',
+        amountOutBaseUnits: '450000',
+      },
+      execution: {
+        route: { chainId: 11155111, poolId: '0xexecpool' },
+        observedAt: '2026-12-06T10:00:06.000Z',
+        amountOutBaseUnits: '437500',
+        fee: { asset: 'ETH', amountBaseUnits: '1000000000000000' },
+      },
+    },
+  });
+  assert.equal(estimate.grossBenefitBaseUnits, '5000000');
+  assert.equal(estimate.researchCostBaseUnits, '50000');
+  assert.equal(estimate.executionCostBaseUnits, '1400000');
+  assert.match(estimate.evidence, /Kraken ETH\/USD bid 1400\.00000/);
+
+  await assert.rejects(() => estimator({
+    eventId: 'evt:evm:live:0x123:0',
+    outputAsset: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238',
+    paymentAsset: '0.0.429274',
+    priceBaseUnits: '50000',
+    minimumOutBaseUnits: '400000',
+    snapshots: {
+      reference: {
+        route: { chainId: 11155111, poolId: '0xwrongpool' },
+        observedAt: '2026-12-06T10:00:05.000Z',
+        amountOutBaseUnits: '450000',
+      },
+      execution: {
+        route: { chainId: 11155111, poolId: '0xexecpool' },
+        observedAt: '2026-12-06T10:00:06.000Z',
+        amountOutBaseUnits: '437500',
+        fee: { asset: 'ETH', amountBaseUnits: '1000000000000000' },
+      },
+    },
+  }), /Unexpected Sepolia quote/);
+
+  await assert.rejects(() => estimator({
+    eventId: 'evt:evm:live:0x123:0',
+    outputAsset: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238',
+    paymentAsset: '0.0.429274',
+    priceBaseUnits: '50000',
+    minimumOutBaseUnits: '400000',
+    snapshots: {
+      reference: {
+        route: { chainId: 11155111, poolId: '0xrefpool' },
+        observedAt: '2026-12-06T10:00:05.000Z',
+        amountOutBaseUnits: '500000',
+      },
+      execution: {
+        route: { chainId: 11155111, poolId: '0xexecpool' },
+        observedAt: '2026-12-06T10:00:06.000Z',
+        amountOutBaseUnits: '400000',
+        fee: { asset: 'ETH', amountBaseUnits: '1000000000000000' },
+      },
+    },
+  }), /shortfall exceeds/i);
 });

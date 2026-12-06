@@ -92,3 +92,114 @@ export function createTestnetBenefitEstimator(options: {
     };
   };
 }
+
+const ethTickerUrl = 'https://api.kraken.com/0/public/Ticker?pair=ETHUSD,USDCUSD';
+const PRICE_SCALE = 1_000_000_000_000n;
+
+function checkEvmQuote(value: unknown, expectedPool: string, now: number, quoteAgeLimitMs: number) {
+  const quote = readObject(value, 'evm quote');
+  const route = readObject(quote.route, 'evm quote route');
+  const quoteTime = typeof quote.observedAt === 'string' ? Date.parse(quote.observedAt) : NaN;
+  if (route.chainId !== 11155111 || String(route.poolId).toLowerCase() !== expectedPool.toLowerCase()
+    || !Number.isFinite(quoteTime) || quoteTime > now || now - quoteTime >= quoteAgeLimitMs) {
+    throw new Error('Unexpected Sepolia quote or stale block');
+  }
+  return { quote, quoteTime };
+}
+
+export function createEvmTestnetBenefitEstimator(options: {
+  outputAsset: string;
+  referencePoolId: string;
+  executionPoolId: string;
+  grossBenefitBaseUnits: string;
+  commitment: string;
+  maxReferenceShortfallBps: number;
+  maxQuoteAgeMs?: number;
+  eventId?: string;
+  fetchImpl?: typeof fetch;
+  nowMs?: () => number;
+}) {
+  const { outputAsset, referencePoolId, executionPoolId, commitment, maxReferenceShortfallBps } = options;
+  const grossBenefit = units(options.grossBenefitBaseUnits);
+  const quoteAgeLimitMs = options.maxQuoteAgeMs ?? maxAgeMs;
+  if (!commitment.trim()
+    || !Number.isInteger(maxReferenceShortfallBps) || maxReferenceShortfallBps < 0 || maxReferenceShortfallBps >= 10_000) {
+    throw new Error('Set EVM commitment evidence and quote guard');
+  }
+  const nowMs = options.nowMs ?? Date.now;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const minReferenceBps = BigInt(10_000 - maxReferenceShortfallBps);
+
+  return async (value: unknown) => {
+    const now = nowMs();
+    const input = readObject(value, 'evm estimate input');
+    const eventId = typeof input.eventId === 'string' ? input.eventId : '';
+    if (!eventId || (options.eventId !== undefined && eventId !== options.eventId)) {
+      throw new Error('Unexpected EVM event ID');
+    }
+    if (String(input.outputAsset).toLowerCase() !== outputAsset.toLowerCase()
+      || input.paymentAsset !== '0.0.429274') {
+      throw new Error('Outside approved EVM testnet assets');
+    }
+    const researchPrice = units(input.priceBaseUnits);
+    if (researchPrice > 100_000n) {
+      throw new Error('Research price exceeds approved EVM limit');
+    }
+    units(String(input.minimumOutBaseUnits));
+
+    const snapshots = readObject(input.snapshots, 'snapshots');
+    const reference = checkEvmQuote(snapshots.reference, referencePoolId, now, quoteAgeLimitMs);
+    const executionRaw = snapshots.execution ?? snapshots.saucerSwap;
+    const execution = checkEvmQuote(executionRaw, executionPoolId, now, quoteAgeLimitMs);
+    const refOut = units(reference.quote.amountOutBaseUnits);
+    const execOut = units(execution.quote.amountOutBaseUnits);
+    if (execOut * 10_000n < refOut * minReferenceBps) {
+      throw new Error('Execution quote shortfall exceeds configured threshold');
+    }
+
+    const fee = readObject(execution.quote.fee, 'execution fee');
+    if (fee.asset !== 'ETH') {
+      throw new Error('Expected EVM execution fee in ETH');
+    }
+    const feeWei = units(fee.amountBaseUnits);
+
+    const response = await fetchImpl(ethTickerUrl, {
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) throw new Error('Kraken ETH/USD ticker unavailable');
+    const headerDate = Date.parse(response.headers.get('date') ?? '');
+    const observed = Number.isFinite(headerDate) ? headerDate : nowMs();
+    const age = nowMs() - observed;
+    if (!Number.isFinite(age) || age < -2_000 || age >= maxAgeMs) throw new Error('Stale Kraken ETH/USD response');
+    const ticker = readObject(await response.json() as unknown, 'Kraken ETH/USD ticker');
+    if (!Array.isArray(ticker.error) || ticker.error.length !== 0) throw new Error('Kraken ticker error');
+    const prices = readObject(ticker.result, 'Kraken prices');
+    const ethPair = readObject(prices.XETHZUSD ?? prices.ETHUSD, 'ETH/USD');
+    const bids = ethPair.b;
+    const asks = readObject(prices.USDCUSD, 'USDC/USD').a;
+    if (!Array.isArray(bids) || !Array.isArray(asks)) throw new Error('Kraken prices unavailable');
+    const ethBid = priceUnits(bids[0]);
+    const usdcAsk = priceUnits(asks[0]);
+
+    // Convert 18-decimal wei gas cost into 6-decimal USDC base units:
+    // usdcUnits = ceil((feeWei / 1e18) * (ethBid / usdcAsk) * 1e6)
+    //           = ceil((feeWei * ethBid * 1e6) / (1e18 * usdcAsk))
+    //           = ceil((feeWei * ethBid) / (1e12 * usdcAsk))
+    const denom = PRICE_SCALE * usdcAsk;
+    const executionCostUsdc = (feeWei * ethBid + denom - 1n) / denom;
+    const validUntil = Math.min(reference.quoteTime, execution.quoteTime, observed) + quoteAgeLimitMs;
+    if (validUntil <= nowMs()) throw new Error('EVM estimate expired');
+
+    return {
+      eventId,
+      outputAsset: String(input.outputAsset),
+      minimumOutBaseUnits: String(input.minimumOutBaseUnits),
+      grossBenefitBaseUnits: grossBenefit.toString(),
+      researchCostBaseUnits: researchPrice.toString(),
+      executionCostBaseUnits: executionCostUsdc.toString(),
+      validUntil: new Date(validUntil).toISOString(),
+      evidence: `Bounded Sepolia testnet evaluation (${commitment}). Kraken ETH/USD bid ${String(bids[0])}, USDC/USD ask ${String(asks[0])} at ${new Date(observed).toISOString()}.`,
+    };
+  };
+}
+
