@@ -28,6 +28,10 @@ export interface ResearchPolicy extends Omit<BuyerOfferPolicy, 'now'> {
 }
 
 const ZERO_EVM_ADDRESS = '0x' + '0'.repeat(40);
+const SEPOLIA_USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
+const MAINNET_USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+const SEPOLIA_WETH = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
+const MAINNET_WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
 
 function normalizeEvmNetwork(network: string): string {
   if (network === 'sepolia') return 'ethereum-sepolia';
@@ -43,13 +47,26 @@ export function matchesMarketAsset(asset: EventAssetRef, market: TradingMarket):
     ? '0x' + BigInt(value.slice(4)).toString(16).padStart(40, '0')
     : normalizeChainAddress(value);
 
-  const networkMatches = isUniswap
-    ? normalizeEvmNetwork(asset.network) === normalizeEvmNetwork(route.network)
-    : asset.network === route.network;
-  if (!networkMatches) return false;
+  const assetNetwork = isUniswap ? normalizeEvmNetwork(asset.network) : asset.network;
+  const routeNetwork = isUniswap ? normalizeEvmNetwork(route.network) : route.network;
+  const crossMainnetToSepolia = isUniswap && routeNetwork === 'ethereum-sepolia' && assetNetwork === 'ethereum-mainnet';
+
+  if (!crossMainnetToSepolia && assetNetwork !== routeNetwork) return false;
   if (asset.decimals !== undefined && asset.decimals !== target.decimals) return false;
 
   const targetAddr = normalize(target.address);
+  if (crossMainnetToSepolia) {
+    const sym = asset.symbol.toUpperCase();
+    if (targetAddr === SEPOLIA_USDC) {
+      return sym === 'USDC' && (asset.address === undefined || normalize(asset.address) === MAINNET_USDC);
+    }
+    if (targetAddr === ZERO_EVM_ADDRESS || targetAddr === SEPOLIA_WETH) {
+      return (sym === 'ETH' || sym === 'WETH')
+        && (asset.address === undefined || normalize(asset.address) === ZERO_EVM_ADDRESS || normalize(asset.address) === MAINNET_WETH);
+    }
+    return false;
+  }
+
   if (asset.address === undefined) {
     return isUniswap && targetAddr === ZERO_EVM_ADDRESS && asset.symbol.toUpperCase() === 'ETH';
   }

@@ -18,7 +18,7 @@ import type { TradingMarket } from './market-quotes.mts';
 import { matchesMarketAsset } from './paid-research-checks.mts';
 import { runPaidResearchTrade, type PaidTraderAdapters, type ResearchOrder } from './paid-research-trader.mts';
 import type { parseEvmTradingRuntimeConfig, parseTradingRuntimeConfig } from './runtime-config.mts';
-import { createTestnetBenefitEstimator } from './testnet-benefit.mts';
+import { createEvmTestnetBenefitEstimator, createTestnetBenefitEstimator } from './testnet-benefit.mts';
 
 type Settings = ReturnType<typeof parseTradingRuntimeConfig>;
 type EvmSettings = ReturnType<typeof parseEvmTradingRuntimeConfig>;
@@ -391,6 +391,18 @@ export async function createEvmTradingRuntime(args: {
     fetchImpl,
   });
 
+  const evmReward = settings.testnetReward;
+  const estimateEvmReward = evmReward && createEvmTestnetBenefitEstimator({
+    ...evmReward,
+    outputAsset: settings.outputAssetKey,
+    referencePoolId: settings.quotes.market.reference.poolId,
+    executionPoolId: settings.quotes.market.uniswapExecution?.poolId ?? '',
+    maxReferenceShortfallBps: settings.trade.maxReferenceShortfallBps,
+    maxQuoteAgeMs: settings.trade.maxQuoteAgeMs,
+    fetchImpl,
+    nowMs: () => now().getTime(),
+  });
+
   const quotes = createUniswapV4LiveQuoteProvider(settings.quotes, fetchImpl);
 
   async function deliver(order: ResearchOrder, payment: { status: 'UNKNOWN' } | { status: 'FAILED'; reason?: 'RESEARCH_PAYMENT_FAILED' | 'RESEARCH_RESERVATION_REJECTED' | 'OPERATOR_PAUSED' } | { status: 'SETTLED'; proof: Parameters<typeof x402.handlePurchaseRequest>[0]['paymentProof'] }) {
@@ -454,6 +466,10 @@ export async function createEvmTradingRuntime(args: {
           outputAsset: settings.outputAssetKey,
         };
         try {
+          if (estimateEvmReward !== undefined) {
+            return await estimateEvmReward(request);
+          }
+          if (settings.benefitUrl === undefined) return undefined;
           const response = readObject(await json(settings.benefitUrl, fetchImpl, {
             method: 'POST',
             headers: {

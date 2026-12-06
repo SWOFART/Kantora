@@ -309,6 +309,13 @@ export function parseEvmTradingRuntimeConfig(
     throw new TypeError('Configure funding limits for the EVM swap input asset and ETH gas fees');
   }
 
+  const reward = config.testnetReward === undefined ? undefined : readObject(config.testnetReward, 'testnetReward');
+  const testnetReward = reward && {
+    commitment: readNonEmptyString(reward.commitment, 'testnetReward.commitment'),
+    grossBenefitBaseUnits: readPositiveBaseUnits(reward.grossBenefitBaseUnits, 'testnetReward.grossBenefitBaseUnits'),
+    ...(reward.eventId === undefined ? {} : { eventId: readNonEmptyString(reward.eventId, 'testnetReward.eventId') }),
+  };
+
   return {
     quotes,
     trade,
@@ -326,7 +333,8 @@ export function parseEvmTradingRuntimeConfig(
     maxGasFeeWei,
     gasLimit,
     liquidityBaseUnits: readPositiveBaseUnits(execution.liquidityCapBaseUnits, 'execution.liquidityCapBaseUnits'),
-    benefitUrl: url(config.benefitUrl, 'benefitUrl'),
+    benefitUrl: testnetReward === undefined ? url(config.benefitUrl, 'benefitUrl') : undefined,
+    testnetReward,
     hederaBuyerAccountId: buyerAccountId,
     researchRecipientAccountId: recipientAccountId,
     paymentAsset,
