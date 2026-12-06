@@ -25,7 +25,7 @@ function makeDeps(onchainReader) {
     directory: {
       ...directoryConfig,
       agents: directoryConfig.agents.map((entry) => entry.subnameLabel === 'trader'
-        ? { ...entry, hcs14RegisteredUaid: REGISTERED_TRADER_UAID }
+        ? { ...entry, hcs14RegisteredUaid: REGISTERED_TRADER_UAID, hcs14TopicId: '0.0.555333', hcs14SequenceNumber: '12' }
         : entry),
     },
     manifest,
@@ -128,7 +128,8 @@ test('GET /agents and GET /agents/{ensName} handle resolved, on-chain, missing, 
     assert.equal(onchainBody.paymentPreferences.asset, '0.0.123');
     assert.equal(onchainBody.paymentPreferences.priceBaseUnits, '42');
     assert.equal(onchainBody.bindings.evmAddress, '0x3333333333333333333333333333333333333333');
-    assert.equal(onchainBody.hcs14.topicId, '0.0.555222');
+    assert.equal(onchainBody.hcs14.topicId, '0.0.555333');
+    assert.equal(onchainBody.hcs14.sequenceNumber, '12');
     assert.equal(onchainBody.hcs14.resolutionStatus, 'published_onchain');
 
     const fallbackRes = await fetch(`${baseUrl}/agents/research.kantora.eth`);
