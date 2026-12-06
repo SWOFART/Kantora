@@ -1,4 +1,4 @@
-import type { DecisionEvidence, PublicDecisionQuote } from '../../../../packages/contracts/src/event-decision-reads.mts';
+import type { DecisionEvidence, PublicDecisionQuote, SettlementSummary } from '../../../../packages/contracts/src/event-decision-reads.mts';
 import type { MarketQuotes, TradeQuote } from './market-quotes.mts';
 import type { PaidTradeRecord } from './paid-research-trader.mts';
 
@@ -23,6 +23,11 @@ export const publicQuotes = (quotes: MarketQuotes) => ({
   ...(quotes.execution === undefined ? {} : { execution: quoteView(quotes.execution) }),
 });
 
+export function summarizeSettlement(receipt: NonNullable<DecisionEvidence['swapReceipt']>): SettlementSummary {
+  const { transactionId, settledAt, venue, network } = receipt;
+  return { transactionId, settledAt, venue, network };
+}
+
 export function projectDecisionEvidence(record: PaidTradeRecord): DecisionEvidence {
   const { baseline, phase } = record;
   const publicationPermission = record.researchPublication?.permitted === true;
@@ -34,6 +39,10 @@ export function projectDecisionEvidence(record: PaidTradeRecord): DecisionEviden
   const executionNetwork = executionVenue === 'uniswap-v4' ? market?.uniswapExecution?.network : undefined;
   return {
     source: { eventId: record.decision.eventId, url: baseline.event.evidence.url },
+    sourceKind: baseline.event.kind,
+    paidResearch: 'researchReceipt' in record && record.researchReceipt !== undefined,
+    ...(phase === 'COMPLETE' && record.result.action !== 'SKIP' && current?.estimate !== undefined
+      ? { costCheckPassed: true } : {}),
     ...(executionVenue === undefined ? {} : { executionVenue }),
     ...(executionNetwork === undefined ? {} : { executionNetwork }),
     baseline: {

@@ -9,6 +9,12 @@ import {
   parseX402PaymentProof,
   type ResearchSignalPurchaseRequest,
 } from '../../../../packages/contracts/src/research-x402.mts';
+import {
+  parseWorkerLoopUpdate,
+  type WorkerLoopName,
+  type WorkerLoopSchedule,
+  type WorkerLoopScheduleRead,
+} from '../../../../packages/contracts/src/worker-schedule.mts';
 import { normalizeXHandle } from '../../../../packages/contracts/src/trusted-sources.mts';
 import type { DurableIngestionStore } from '../ingestion/event-store.mts';
 import {
@@ -36,7 +42,9 @@ export interface ResearchHttpDependencies {
     auth: SourceAuthContext,
   ) => Promise<{ status: number; body: unknown }>;
   createTopUp?: (body: unknown) => Promise<unknown>;
+  getOwnerResearchHistory?: () => Promise<unknown>;
   getOwnerTraderStatus?: () => Promise<unknown>;
+  updateOwnerLoopSchedule?: (name: WorkerLoopName, schedule: WorkerLoopSchedule) => Promise<WorkerLoopScheduleRead>;
   setOwnerTraderPaused?: (paused: boolean) => Promise<unknown>;
   updateOwnerTraderLimits?: (body: Record<string, unknown>) => Promise<unknown>;
   ownerSessions?: OwnerSessions;
@@ -152,6 +160,10 @@ export function createResearchHttpHandler(
         return jsonResponse(201, { topUp: await deps.createTopUp(await parseJsonBody(request)) });
       }
 
+      if (method === 'GET' && pathname === '/owner/research' && deps.getOwnerResearchHistory !== undefined) {
+        await requireOwner(request);
+        return jsonResponse(200, await deps.getOwnerResearchHistory());
+      }
       if (method === 'GET' && pathname === '/owner/trader' && deps.getOwnerTraderStatus !== undefined) {
         await requireOwner(request);
         return jsonResponse(200, await deps.getOwnerTraderStatus());
@@ -166,6 +178,12 @@ export function createResearchHttpHandler(
         return jsonResponse(200, await deps.setOwnerTraderPaused(body.paused));
       }
 
+      if (method === 'PATCH' && pathname === '/owner/loops' && deps.updateOwnerLoopSchedule !== undefined) {
+        await requireOwner(request);
+        const { name, schedule } = parseWorkerLoopUpdate(await parseJsonBody(request));
+        return jsonResponse(200, { name, schedule: await deps.updateOwnerLoopSchedule(name, schedule) });
+      }
+
       if (method === 'PATCH' && pathname === '/owner/trader/limits' && deps.updateOwnerTraderLimits !== undefined) {
         await requireOwner(request);
         const body = await parseJsonBody(request);
@@ -175,20 +193,23 @@ export function createResearchHttpHandler(
         }
         return jsonResponse(200, result);
       }
-      // --- Public read-only Trusted Sources & Health routes ---
+      // --- Owner-only source inventory ---
       if (method === 'GET' && pathname === '/sources') {
+        await requireOwner(request);
         const dataSource = sourceScope(url.searchParams.get('dataSource') || undefined);
         const sources = await deps.trustedSources.listSources(dataSource);
         return jsonResponse(200, { sources });
       }
 
       if (method === 'GET' && pathname === '/sources/links') {
+        await requireOwner(request);
         const dataSource = sourceScope(url.searchParams.get('dataSource') || undefined);
         const links = await deps.trustedSources.listAttributionLinks(dataSource);
         return jsonResponse(200, { links });
       }
 
       if (method === 'GET' && pathname === '/sources/health') {
+        await requireOwner(request);
         const sources = await deps.ingestionStore.listSourceHealth();
         return jsonResponse(200, { sources });
       }

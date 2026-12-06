@@ -3,7 +3,7 @@ import {
 } from '../../../../packages/contracts/src/canonical-json.mts';
 import { parseDirectXTokenPost, type DirectXTokenPost } from '../../../../packages/contracts/src/events.mts';
 import type { DecisionEvidence, DecisionRead } from '../../../../packages/contracts/src/event-decision-reads.mts';
-import { publicQuotes } from './decision-evidence.mts';
+import { publicQuotes, summarizeSettlement } from './decision-evidence.mts';
 import type { SqlQueryExecutor, TransactionalSqlClient } from '../persistence/postgres-stores.mts';
 import { lockTradingEvent } from '../persistence/postgres-trader-store.mts';
 import { readMarketQuotes, type MarketQuotes, type QuoteProvider, type TradingMarket } from './market-quotes.mts';
@@ -230,10 +230,15 @@ export class DirectXStore {
       `SELECT * FROM direct_x_decisions WHERE status <> 'queued' AND ($1::text IS NULL OR id = $1)
        ORDER BY observed_at DESC, id LIMIT 100`, [id ?? null],
     );
-    return rows.map(({ id: key, post, status, reason, policy_version, intent }) => {
+    return rows.map(({ id: key, post, status, reason, policy_version, intent, receipt }) => {
       const base = { id: key, eventId: `evt:x:live:${post.postId}`, dataSource: 'live' } as const;
       const policy = { ...base, ruleVersion: `direct-x-v1.${String(policy_version ?? 0)}` };
-      if (status === 'confirmed') return { ...policy, status: 'CONFIRMED', action: intent?.action ?? 'EXECUTE' };
+      if (status === 'confirmed') {
+        return {
+          ...policy, status: 'CONFIRMED', action: intent?.action ?? 'EXECUTE',
+          ...(receipt == null ? {} : { settlement: summarizeSettlement(receipt) }),
+        };
+      }
       if (status === 'pending') return { ...base, status: 'PENDING' };
       if (status === 'research') return { ...policy, status: 'RESEARCH', action: 'RESEARCH', reason: { code: reason ?? 'X_PERMISSION_REQUIRED' } };
       return { ...policy, status: 'SKIPPED', action: 'SKIP', reason: { code: reason ?? 'X_CHECK_FAILED' } };

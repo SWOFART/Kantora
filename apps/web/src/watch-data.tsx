@@ -1,6 +1,7 @@
 import { AtSign, Newspaper, Wallet } from 'lucide-react'
+import type { WorkerLoopName, WorkerLoopScheduleRead } from '../../../packages/contracts/src/worker-schedule.mts'
 export const groups = {
-  wallets: {title: 'Whale wallets', caption: 'Transfers and DEX swaps', kind: 'wallet', icon: Wallet},
+  wallets: {title: 'Watched wallets', caption: 'Transfers and DEX swaps', kind: 'wallet', icon: Wallet},
   x: {title: 'X accounts', caption: 'Posts from tracked accounts', kind: 'x_profile', icon: AtSign},
   news: {title: 'News', caption: 'Market news and protocol updates', kind: 'official_feed', icon: Newspaper},
 }
@@ -22,10 +23,15 @@ export type Health = {
     running?: boolean
     paused?: boolean
     lastSuccessfulCycleAt?: string | null
+    lastCycleStartedAt?: string | null
+    pollIntervalMs?: number
+    loops?: Partial<Record<WorkerLoopName, WorkerLoopScheduleRead>>
     modules?: {
-      research?: {details?: {xTimelineConfigured?: boolean; supportedPoolsCount?: number; x402Ready?: boolean}}
+      research?: {state: string; lastTickAt?: string; details?: {xTimelineConfigured?: boolean; supportedPoolsCount?: number; x402Ready?: boolean}}
+      treasury?: {state: string; lastTickAt?: string}
       trader?: {
         state: string
+        lastTickAt?: string
         details?: {
           tradingConfigured?: boolean
           recordedDecisions?: number
@@ -63,7 +69,9 @@ export function networkName(network: string) {
 export function assetMeta(asset: string): { symbol: string; decimals: number } {
   const clean = asset.trim()
   if (clean.toUpperCase() === 'ETH') return { symbol: 'ETH', decimals: 18 }
-  if (clean === '0.0.429274') return { symbol: 'USDC', decimals: 6 }
+  if (clean === '0.0.429274' || clean.toLowerCase() === '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238') {
+    return { symbol: 'USDC', decimals: 6 }
+  }
   if (clean.toUpperCase() === 'HBAR') return { symbol: 'HBAR', decimals: 8 }
   if (clean === '0.0.15058') return { symbol: 'WHBAR', decimals: 8 }
   return { symbol: clean, decimals: 0 }

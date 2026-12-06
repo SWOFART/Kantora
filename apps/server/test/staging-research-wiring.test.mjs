@@ -368,6 +368,7 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
 
   const ownerSessions = createOwnerSessions('owner-secret');
   const server = createKantoraHttpServer({
+    resolveOwner: ownerSessions.resolve,
     stagingUrl: 'https://kantora.ikodo.dev',
     pool: {
       query: (sql) =>
@@ -434,7 +435,9 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
   const base = `http://127.0.0.1:${String(server.address().port)}`;
 
   // /sources/health remains handled by http.mts, not delegated as a source ID.
-  const healthRes = await globalThis.fetch(`${base}/sources/health`);
+  assert.equal((await globalThis.fetch(`${base}/sources/health`)).status, 403);
+  const ownerHeaders = await signInAdmin(base, 'owner-secret');
+  const healthRes = await globalThis.fetch(`${base}/sources/health`, { headers: ownerHeaders });
   assert.equal(healthRes.status, 200);
   const healthBody = await healthRes.json();
   assert.ok(Array.isArray(healthBody.sources));
@@ -447,7 +450,6 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
   });
   assert.equal(unauthCreate.status, 403);
 
-  const ownerHeaders = await signInAdmin(base, 'owner-secret');
 
   // Authenticated handle-only POST /sources/x resolves ID & displayName automatically.
   const createdRes = await globalThis.fetch(`${base}/sources/x`, {
@@ -537,5 +539,5 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
   });
   assert.equal(deleteRes.status, 200);
   assert.deepEqual(await deleteRes.json(), { deleted: true, sourceId: createdJson.source.id });
-  assert.equal((await (await globalThis.fetch(`${base}/sources`)).json()).sources.length, 0);
+  assert.equal((await (await globalThis.fetch(`${base}/sources`, { headers: ownerHeaders })).json()).sources.length, 0);
 });

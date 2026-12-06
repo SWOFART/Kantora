@@ -347,7 +347,7 @@ test('HTTP routes enforce owner auth on source mutations, serve x402 challenges/
   );
   assert.equal(publicMutate.status, 403);
 
-  // Owner caller can POST /sources/wallet and public caller can GET /sources.
+  // Only the owner can add and list trusted sources.
   const ownerMutate = await handler(
     new globalThis.Request('https://api.kantora.test/sources/wallet', {
       method: 'POST',
@@ -357,7 +357,10 @@ test('HTTP routes enforce owner auth on source mutations, serve x402 challenges/
   );
   assert.equal(ownerMutate.status, 201);
 
-  const listSources = await handler(new globalThis.Request('https://api.kantora.test/sources'));
+  assert.equal((await handler(new globalThis.Request('https://api.kantora.test/sources'))).status, 403);
+  const listSources = await handler(new globalThis.Request('https://api.kantora.test/sources', {
+    headers: { 'x-owner-token': 'owner-secret' },
+  }));
   assert.equal(listSources.status, 200);
   const sourcesJson = await listSources.json();
   assert.equal(sourcesJson.sources.length, 1);

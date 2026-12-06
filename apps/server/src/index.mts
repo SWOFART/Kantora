@@ -61,7 +61,7 @@ import {
   type ManagedTradingRuntime,
 } from './trader/runtime.mts';
 import { createTopUpRunner } from './treasury/top-ups.mts';
-import { createKantoraWorker } from './worker.mts';
+import { createKantoraWorker, loadWorkerLoopSchedules } from './worker.mts';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(CURRENT_DIR, '..', '..', '..');
@@ -362,6 +362,7 @@ async function start(): Promise<void> {
     pool,
     manifest: config.hederaManifest,
     pollIntervalMs: config.workerPollIntervalMs,
+    loopSchedules: await loadWorkerLoopSchedules(pool),
     operatorPaused,
     modules: [
       createResearchModule({
@@ -481,6 +482,7 @@ async function start(): Promise<void> {
       getEvidence: async (id) => await decisions.getEvidence(id) ?? await direct.evidence(id),
     },
     readNews: createNewsReader(),
+    resolveOwner: ownerSessions.resolve,
     sourceRoutes: createResearchHttpHandler({
       ingestionStore,
       trustedSources,
@@ -494,6 +496,8 @@ async function start(): Promise<void> {
       putDirectPolicy: (author, input) => direct.putPolicy(author, input, new Date()),
       getDirectPolicy: (author) => direct.getPolicy(author),
       getOwnerTraderStatus,
+      updateOwnerLoopSchedule: (name, schedule) => worker.updateLoopSchedule(name, schedule),
+      getOwnerResearchHistory: async () => ({ purchases: await researchPurchaseStore.listRecentPurchases() }),
       setOwnerTraderPaused: async (nextPaused) => {
         operatorPaused = nextPaused;
         worker.setPaused(nextPaused);

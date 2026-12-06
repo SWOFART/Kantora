@@ -24,7 +24,7 @@ const apiProxy: ProxyOptions = {
   configure(proxy) {
     proxy.on('proxyReq', (request, incoming) => {
       const path = (incoming.url ?? '').split('?')[0]
-      const ownerRoute = path.startsWith('/owner/') || path.startsWith('/sources/') || path === '/research/signals'
+      const ownerRoute = path.startsWith('/owner/') || /^\/(sources|events|decisions)(\/|$)/.test(path) || path === '/health' || path === '/news' || path === '/research/signals'
       if (!ownerRoute) request.removeHeader('cookie')
       request.removeHeader('authorization')
     })
@@ -34,7 +34,8 @@ const apiProxy: ProxyOptions = {
     const method = request.method
     if (method === 'GET' || method === 'HEAD') return
     if (method === 'POST' && path === '/api/research/signals') return
-    const ownerWrite = (adminSession.test(path) && (method === 'POST' || method === 'DELETE')) ||
+    const ownerWrite = (method === 'POST' && path === '/api/owner/trader/pause') ||
+      (method === 'PATCH' && (path === '/api/owner/trader/limits' || path === '/api/owner/loops')) || (adminSession.test(path) && (method === 'POST' || method === 'DELETE')) ||
       (method === 'POST' && sourceWrite.test(path)) ||
       ((method === 'PATCH' || method === 'DELETE') && sourceChange.test(path))
     if (ownerWrite) {
@@ -48,7 +49,8 @@ const apiProxy: ProxyOptions = {
 }
 
 const proxy = {
-  '^/api/(health|manifest|news|events|decisions|agents|owner/session|sources(?:/x/[^/?]+/purchase-policy)?|research/(keys|offers|signals))(/[^/?]+)?/?(\\?.*)?$': apiProxy,
+  '^/llms\\.txt$': { ...apiProxy, rewrite: undefined },
+  '^/api/(health|manifest|news|events|decisions|agents|owner/(session|trader|research|loops)|sources(?:/x/[^/?]+/purchase-policy)?|research/(keys|offers|signals))(/[^/?]+)?/?(\\?.*)?$': apiProxy,
 }
 
 export default defineConfig({

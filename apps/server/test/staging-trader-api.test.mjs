@@ -16,7 +16,7 @@ import { InMemoryDurableIngestionStore } from '../src/ingestion/event-store.mts'
 import { InMemoryTrustedSourceStore } from '../src/ingestion/trusted-sources.mts';
 import { PostgresTraderDecisionStore } from '../src/persistence/postgres-trader-store.mts';
 
-test('staging serves published events and redacted decisions and preserves event URLs when the owner links a source', async (t) => {
+test('staging keeps input events and decision checks owner-only and publishes settlement proof', async (t) => {
   const ingestionStore = new InMemoryDurableIngestionStore();
   const trustedSources = new InMemoryTrustedSourceStore();
   await trustedSources.addWalletSource(fixtureWalletSource, { role: 'owner' });
@@ -30,9 +30,10 @@ test('staging serves published events and redacted decisions and preserves event
   });
   const ownerSessions = createOwnerSessions(adminPassword);
   const server = createKantoraHttpServer({
-    ingestionStore, decisions,
+    ingestionStore, decisions, resolveOwner: ownerSessions.resolve,
     sourceRoutes: createResearchHttpHandler({
       ingestionStore, trustedSources, liveSourcesOnly: true, ownerSessions, resolveAuthContext: ownerSessions.resolve,
+      getOwnerResearchHistory: async () => ({ purchases: [{ signalId: 'owner-signal' }] }),
     }),
   });
   server.listen(0, '127.0.0.1');
@@ -40,7 +41,8 @@ test('staging serves published events and redacted decisions and preserves event
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = `http://127.0.0.1:${String(server.address().port)}`;
   const ownerHeaders = await signInAdmin(base, adminPassword);
-  const read = (path) => globalThis.fetch(base + path);
+  const publicRead = (path) => globalThis.fetch(base + path);
+  const read = (path) => globalThis.fetch(base + path, { headers: ownerHeaders });
   const post = (path, body, authHeaders) => globalThis.fetch(base + path, {
     method: 'POST',
     headers: {
@@ -54,6 +56,11 @@ test('staging serves published events and redacted decisions and preserves event
   assert.equal((await post('/sources/wallet', fixtureWalletSource, { authorization: 'Bearer local-test-admin-password' })).status, 403);
   assert.equal((await post('/sources/wallet', fixtureWalletSource, {cookie: ownerHeaders.cookie})).status, 403);
   assert.equal((await post('/sources/wallet', fixtureWalletSource, ownerHeaders)).status, 400);
+  for (const path of ['/sources', '/sources/links', '/sources/health', '/events', '/api/events', '/news', '/api/owner/research']) {
+    assert.equal((await publicRead(path)).status, 403, path);
+  }
+  assert.equal((await globalThis.fetch(base + '/api/events', { method: 'HEAD' })).status, 403);
+  assert.deepEqual((await (await read('/api/owner/research')).json()).purchases, [{ signalId: 'owner-signal' }]);
   assert.deepEqual((await (await read('/sources')).json()).sources, []);
   assert.equal((await read('/sources?dataSource=fixture')).status, 400);
   assert.equal((await read('/sources/links?dataSource=fixture')).status, 400);
@@ -96,6 +103,34 @@ test('staging serves published events and redacted decisions and preserves event
   assert.equal(published.evidence.researchPayment, undefined);
   assert.equal(JSON.stringify(published).includes('private-input'), false);
   assert.equal((await read('/decisions/%ZZ')).status, 400);
+  assert.equal((await publicRead('/api' + eventPath)).status, 403);
+  assert.equal((await publicRead(`/decisions/${encodeURIComponent(decisionId)}`)).status, 404);
+  assert.deepEqual((await (await publicRead('/decisions')).json()).decisions, []);
+
+  const swapId = 'decision:live:confirmed';
+  const skip = rows.get(decisionId);
+  const swapReceipt = { transactionId: 'settled-tx', evidenceUrl: 'https://hashscan.io/testnet/transaction/settled-tx' };
+  rows.set(swapId, {
+    ...skip, id: swapId,
+    payload: {
+      ...skip.payload, researchPublication: { permitted: true, verifiedSignal: { signature: 'paid-signal' } },
+      result: { action: 'EXECUTE', swapReceipt },
+    },
+  });
+  const publicDecisions = await (await publicRead('/api/decisions')).json();
+  assert.deepEqual(publicDecisions.decisions.map((decision) => decision.id), [swapId]);
+  const publicSwap = await (await publicRead(`/api/decisions/${encodeURIComponent(swapId)}`)).json();
+  assert.deepEqual(publicSwap.evidence, {
+    assessment: {
+      sourceKind: 'wallet_swap', initialReason: 'PAID_RESEARCH_REQUIRED',
+      paidResearch: true, budgetStatus: 'RESERVED',
+    },
+    swapReceipt,
+  });
+  const ownerSwap = await (await read(`/api/decisions/${encodeURIComponent(swapId)}`)).json();
+  assert.equal(ownerSwap.evidence.signal.signature, 'paid-signal');
+  assert.equal(ownerSwap.evidence.source.url, event.evidence.url);
+
 
   const x = await post('/sources/x', { ...fixtureXProfileSource, dataSource: 'live' }, ownerHeaders);
   assert.equal(x.status, 201);

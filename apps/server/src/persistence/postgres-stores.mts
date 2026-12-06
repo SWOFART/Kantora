@@ -600,6 +600,23 @@ export class PostgresResearchPurchaseStore implements ResearchPurchaseStore {
     this.#db = db;
   }
 
+  async listRecentPurchases() {
+    const { rows } = await this.#db.query<Pick<PurchaseRow, 'offer_id' | 'signal_payload' | 'receipt_payload'>>(
+      `SELECT offer_id, signal_payload, receipt_payload
+       FROM research_purchases ORDER BY created_at DESC, idempotency_key LIMIT 25`,
+    );
+    return rows.map((row) => {
+      const { payload } = parseSignedResearchSignal(parseJsonColumn(row.signal_payload));
+      const { buyer, recipient, network, asset, amountBaseUnits, settledAt, txId } =
+        parseX402PaymentReceipt(parseJsonColumn(row.receipt_payload));
+      return {
+        offerId: row.offer_id, signalId: payload.signalId, symbol: payload.asset.symbol,
+        summary: payload.summary, evidenceUrl: payload.evidence.url,
+        buyer, recipient, network, asset, amountBaseUnits, settledAt, txId,
+      };
+    });
+  }
+
   async getByIdempotencyKey(
     idempotencyKey: string,
   ): Promise<PersistedResearchPurchase | undefined> {

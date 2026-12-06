@@ -2,13 +2,12 @@ import { ArrowRight } from 'lucide-react'
 
 export function AboutView() {
   return <section className="about-intro" aria-labelledby="about-title">
-    <h1 id="about-title"><span>Buy a signal.</span><span>Check the source.</span></h1>
-    <p>Signed market research over x402. Autonomous execution gated by Treasury limits on Hedera &amp; Uniswap v4.</p>
+    <h1 id="about-title"><span>From signal</span><span>to swap.</span></h1>
+    <p>Kantora evaluates signed market research, checks Treasury limits and settles eligible swaps on Hedera Testnet.</p>
     <div className="about-actions">
-      <a className="solid-button" href="#/research">Browse paid signals<ArrowRight size={17} aria-hidden="true"/></a>
-      <a className="about-trader" href="#/activity">See Trader decisions</a>
-      <a className="about-trader" href="#/watch">Whales, X &amp; news</a>
-      <a className="about-trader" href="/llms.txt">Agent API (/llms.txt)</a>
+      <a className="solid-button" href="#/activity">See a Trader decision<ArrowRight size={17} aria-hidden="true"/></a>
+      <a className="about-trader" href="#/research">Browse paid signals</a>
+      <a className="about-trader" href="/llms.txt">x402 API guide</a>
     </div>
     <div className="about-credits">
       <span>Built with</span>
