@@ -47,6 +47,10 @@ function balance(value: unknown): bigint {
   return BigInt(readDecimalBaseUnits(value, 'confirmed balance'));
 }
 
+function toConfirmedBalanceMap(assets: ReadonlyMap<string, { confirmedBalance: bigint }>): Map<string, bigint> {
+  return new Map(Array.from(assets, ([asset, entry]) => [asset, entry.confirmedBalance]));
+}
+
 async function fundingBalances(settings: Settings, mirrorUrl: string, fetchImpl: typeof fetch) {
   const base = mirrorUrl.replace(/\/$/, '');
   const account = readObject(await json(`${base}/api/v1/accounts/${settings.payer}`, fetchImpl), 'Trader account');
@@ -146,11 +150,21 @@ export async function createTradingRuntime(args: {
     },
   ));
   const quotes = createLiveQuoteProvider(settings.quotes, fetchImpl);
+  const syncHederaBalances = async () => {
+    try {
+      const assets = await fundingBalances(settings, manifest.mirrorNodeUrl, fetchImpl);
+      await treasury.syncConfirmedBalances(scope, toConfirmedBalanceMap(assets));
+    } catch {
+      // Keep existing confirmed balance on transient Mirror Node errors.
+    }
+  };
   if (await treasury.readPause(scope) === undefined) {
     await treasury.initializeFunding({
       ...scope, assets: await fundingBalances(settings, manifest.mirrorNodeUrl, fetchImpl),
       purchaseSlotLimits: new Map(),
     });
+  } else {
+    await syncHederaBalances();
   }
   const mirror = createHederaMirrorClient({
     baseUrl: manifest.mirrorNodeUrl,
@@ -255,6 +269,9 @@ export async function createTradingRuntime(args: {
     market: settings.quotes.market,
     close: gateway.close,
     async runCycle(filter?: TraderCycleFilter) {
+      if (!paused()) {
+        await syncHederaBalances();
+      }
       const allowed = filter?.allowedEventIds;
       const recoverable = await decisions.listRunnableEvents('recover');
       const queuedBase = reward ? recoverable.filter((eventId) => eventId === reward.eventId) : recoverable;
@@ -320,12 +337,22 @@ export async function createEvmTradingRuntime(args: {
   const treasury = new PostgresTreasuryStore(args.db);
   const evmScope = { network: settings.network, payer: settings.payerEvmAddress };
 
+  const syncEvmBalances = async () => {
+    try {
+      const assets = await evmFundingBalances(settings, fetchImpl);
+      await treasury.syncConfirmedBalances(evmScope, toConfirmedBalanceMap(assets));
+    } catch {
+      // Keep existing confirmed balance on transient RPC errors.
+    }
+  };
   if (await treasury.readPause(evmScope) === undefined) {
     await treasury.initializeFunding({
       ...evmScope,
       assets: await evmFundingBalances(settings, fetchImpl),
       purchaseSlotLimits: new Map(),
     });
+  } else {
+    await syncEvmBalances();
   }
 
   const mirror = createHederaMirrorClient({
@@ -518,6 +545,9 @@ export async function createEvmTradingRuntime(args: {
       evmGateway.close();
     },
     async runCycle(filter?: TraderCycleFilter) {
+      if (!paused()) {
+        await syncEvmBalances();
+      }
       const allowed = filter?.allowedEventIds;
       const recoverable = await decisions.listRunnableEvents('recover');
       const queued = allowed ? recoverable.filter((eventId) => allowed.has(eventId)) : recoverable;

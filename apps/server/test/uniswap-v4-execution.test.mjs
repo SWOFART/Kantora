@@ -38,6 +38,7 @@ import { inferSettlementVenue, projectDecisionEvidence, summarizeSettlement } fr
 import { parseEvmTradingRuntimeConfig } from '../src/trader/runtime-config.mts';
 import { createMultiVenueTradingRuntime } from '../src/trader/runtime.mts';
 import { createEvmTestnetBenefitEstimator } from '../src/trader/testnet-benefit.mts';
+import { PostgresTreasuryStore } from '../src/persistence/postgres-treasury-store.mts';
 import { reserveIntent, reconcileReservation, stageSigning } from '../src/treasury/reservations.mts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -1084,4 +1085,69 @@ test('summarizeSettlement infers legacy Hedera venue/network without changing pr
     'b5c181893639e2ec07e834adae281cd61a680573a467247b38845c33231ac8f5',
   );
 });
+
+test('PostgresTreasuryStore.syncConfirmedBalances updates external deposits safely and skips when intents are reserved or pending', async () => {
+  const scopeKey = 'hedera-testnet:0.0.11754702';
+  const scopes = new Map([[scopeKey, { operator_paused: false }]]);
+  const budgets = new Map([
+    ['hedera-testnet:0.0.11754702:0.0.429274', '49000'],
+    ['hedera-testnet:0.0.11754702:HBAR', '2380293794'],
+  ]);
+  const intents = [];
+  const updateSqlCalls = [];
+
+  const mockDb = {
+    async query(sql, params = []) {
+      const norm = sql.replace(/\s+/g, ' ').trim();
+      if (norm.startsWith('SELECT operator_paused FROM treasury_funding_scopes')) {
+        const s = scopes.get(`${String(params[0])}:${String(params[1])}`);
+        return { rows: s ? [s] : [] };
+      }
+      if (norm.startsWith('SELECT 1 FROM treasury_intents')) {
+        const active = intents.some((i) => i.network === params[0] && i.payer === params[1] && (i.status === 'reserved' || i.status === 'pending'));
+        return { rows: active ? [{ '?column?': 1 }] : [] };
+      }
+      if (norm.startsWith('UPDATE treasury_asset_budgets SET confirmed_balance = $4::numeric')) {
+        updateSqlCalls.push(params);
+        const key = `${String(params[0])}:${String(params[1])}:${String(params[2])}`;
+        const prev = budgets.get(key);
+        if (prev !== undefined && prev !== String(params[3])) {
+          budgets.set(key, String(params[3]));
+          return { rows: [{ asset: String(params[2]) }] };
+        }
+        return { rows: [] };
+      }
+      throw new Error(`Unexpected SQL: ${norm}`);
+    },
+    async withTransaction(fn) {
+      return fn({
+        query: (sql, params) => mockDb.query(sql, params),
+      });
+    },
+  };
+
+  const store = new PostgresTreasuryStore(mockDb);
+  const scope = { network: 'hedera-testnet', payer: '0.0.11754702' };
+
+  const updated = await store.syncConfirmedBalances(
+    scope,
+    new Map([
+      ['0.0.429274', 20_049_000n],
+      ['HBAR', 2_380_293_794n],
+    ]),
+  );
+  assert.equal(updated, 1);
+  assert.equal(budgets.get('hedera-testnet:0.0.11754702:0.0.429274'), '20049000');
+  assert.equal(updateSqlCalls.length, 2);
+  assert.equal(updateSqlCalls[0]?.[3], '20049000');
+
+  // With a pending/reserved intent in flight, no updates may occur.
+  intents.push({ network: 'hedera-testnet', payer: '0.0.11754702', status: 'pending' });
+  const callsBefore = updateSqlCalls.length;
+  const skipped = await store.syncConfirmedBalances(scope, new Map([['0.0.429274', 999n]]));
+  assert.equal(skipped, 0);
+  assert.equal(budgets.get('hedera-testnet:0.0.11754702:0.0.429274'), '20049000');
+  assert.equal(updateSqlCalls.length, callsBefore);
+});
+
 

@@ -173,6 +173,36 @@ export class PostgresTreasuryStore {
     });
   }
 
+  async syncConfirmedBalances(scope: Scope, balances: ReadonlyMap<string, bigint>): Promise<number> {
+    if (balances.size === 0) return 0;
+    return this.#db.withTransaction(async (tx) => {
+      await lockFunding(tx, scope);
+      const pending = await tx.query(
+        `SELECT 1 FROM treasury_intents
+         WHERE network = $1 AND payer = $2 AND status IN ('reserved', 'pending')
+         LIMIT 1`,
+        scopeParams(scope),
+      );
+      if (pending.rows.length > 0) return 0;
+
+      let updated = 0;
+      for (const [asset, observed] of balances) {
+        if (observed < 0n) {
+          throw new TypeError(`Observed balance for ${asset} must be non-negative`);
+        }
+        const result = await tx.query<{ asset: string }>(
+          `UPDATE treasury_asset_budgets
+           SET confirmed_balance = $4::numeric
+           WHERE network = $1 AND payer = $2 AND asset = $3 AND confirmed_balance <> $4::numeric
+           RETURNING asset`,
+          [...scopeParams(scope), asset, String(observed)],
+        );
+        if (result.rows.length > 0) updated += 1;
+      }
+      return updated;
+    });
+  }
+
   async reserve(intent: TreasuryIntent, now: Date, operationDailyCap?: bigint): Promise<ReservationResult> {
     return this.#db.withTransaction(async (tx) => {
       await lockFunding(tx, intent);
