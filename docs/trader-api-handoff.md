@@ -4,11 +4,11 @@ The public event and decision responses carry the `X-Kantora-Trader-Version: kan
 
 | Route | Access | Response |
 | --- | --- | --- |
-| `GET /events`, `GET /events/{id}` | Public | Live ingested events and primary evidence URLs |
-| `GET /decisions`, `GET /decisions/{id}` | Public | Stable decision IDs, status and action or reason. Detail can include baseline, quotes, receipts and HCS reference. |
-| `GET /sources/x/{authorId}/purchase-policy` | Admin session | Current permission and active limits |
-| `POST /sources/x/{authorId}/purchase-policy` | Admin session | Versioned authorization and optional active window, cooldown, purchase count and monetary cap |
-| `POST /treasury/top-ups` | Admin session when configured | Schedule a prefunded top-up or cancel an unsigned schedule |
+| `GET /events`, `GET /events/{id}` | Operator session | Live ingested events and primary evidence URLs (`403 owner_required` publicly) |
+| `GET /decisions`, `GET /decisions/{id}` | Public (`CONFIRMED`) / Operator (all) | Publicly returns confirmed swaps with assessment summary, settlement receipt and HCS attestation. Operator session returns full baseline/final quotes and `SKIPPED` decisions too. |
+| `GET /sources/x/{authorId}/purchase-policy` | Operator session | Current permission and active limits |
+| `POST /sources/x/{authorId}/purchase-policy` | Operator session | Versioned authorization and optional active window, cooldown, purchase count and monetary cap |
+| `POST /treasury/top-ups` | Operator session when configured | Schedule a prefunded top-up or cancel an unsigned schedule |
 
 ## Frontend outcomes
 
@@ -23,20 +23,20 @@ The public event and decision responses carry the `X-Kantora-Trader-Version: kan
 
 `RESEARCH` indicates that a decision requires further research. A direct X decision has no paid research receipt. Paid research evidence is public only with permission. The [Research API handoff](research-api-handoff.md) links the signed-signal and frontend fixtures for all six outcomes.
 
-## Public HTTPS walkthrough
+## Public & Operator HTTPS walkthrough
 
 ```sh
 BASE_URL=https://kantora.kapustazh.dev
-curl -fsS -i "$BASE_URL/events"
+curl -fsS "$BASE_URL/health"
 curl -fsS "$BASE_URL/decisions"
 curl -fsS -i "$BASE_URL/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0"
-curl -fsS "$BASE_URL/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796515989-317019090%3A0"
 curl -sS -i "$BASE_URL/research/offers"
 node scripts/verify-staging-walkthrough.mjs "$BASE_URL"
 node scripts/verify-staging-walkthrough.mjs "$BASE_URL" --require-research-contract
 node scripts/verify-signal.mjs --fixture
 node scripts/run-c-acceptance.mjs --fixture
-node scripts/run-c-acceptance.mjs --live "$BASE_URL" 'decision:live:evt:hedera:live:0.0.11749713-1796516047-974265727:0' 'decision:live:evt:hedera:live:0.0.11749713-1796515989-317019090:0'
+# Operator-authenticated checks also expose full quotes, /events, and SKIPPED decisions, e.g.:
+# curl -fsS -b "$COOKIE" "$BASE_URL/decisions/decision%3Alive%3Aevt%3Aevm%3Alive%3A0x1fd64264078330bbae88a2eb5fc761c69467e826a4dc79600c0a3742b3bb367e%3A348"
 ```
 
 A pending candidate returns HTTP 200 with a stable decision ID and status `CANDIDATE`. Poll its detail URL to observe the outcome.
@@ -61,10 +61,10 @@ The strict walkthrough checks for an offers collection or the explicit 503 respo
 
 ### Live acceptance evidence
 
-- [CONFIRMED decision](https://kantora.kapustazh.dev/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0) executed a bounded WHBAR purchase. The decision links the signed signal, both quotes, budget result and HCS attestation. [Research payment](https://hashscan.io/testnet/transaction/0.0.11754702-1796528598-509601888) · [SaucerSwap receipt](https://hashscan.io/testnet/transaction/0.0.11754702-1796528663-152710710)
-- [SKIPPED decision](https://kantora.kapustazh.dev/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796515989-317019090%3A0) recorded `EVENT_ASSET_MISMATCH` and an HCS attestation.
+- [Public `CONFIRMED` decision](https://kantora.kapustazh.dev/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0) executed a bounded WHBAR purchase (`1000` USDC → `1941511` WHBAR). Operator views include the signed signal, `V4Quoter` reference quote (`2444718`) & SaucerSwap quote (`1941511`), budget result, and HCS attestation (`seq 1`). [Research payment](https://hashscan.io/testnet/transaction/0.0.11754702-1796528598-509601888) · [SaucerSwap receipt](https://hashscan.io/testnet/transaction/0.0.11754702-1796528663-152710710)
+- `SKIPPED` decisions in Operator `/decisions` include [`decision:live:evt:evm:live:0x1fd64264078330bbae88a2eb5fc761c69467e826a4dc79600c0a3742b3bb367e:348`](https://kantora.kapustazh.dev/decisions/decision%3Alive%3Aevt%3Aevm%3Alive%3A0x1fd64264078330bbae88a2eb5fc761c69467e826a4dc79600c0a3742b3bb367e%3A348) (`EVENT_ASSET_MISMATCH`, [HCS seq 20](https://hashscan.io/testnet/transaction/0.0.11754701-1796550756-563148123); note an earlier pre-migration ID `decision:live:evt:hedera:live:0.0.11749713-1796515989-317019090:0` from a prior DB is no longer active on Railway).
 
-The `kantora.trader.v1` handoff is for @kapustazh. The direct X purchase walkthrough is deferred to [#11](https://github.com/SWOFART/Kantora/issues/11).
+The `kantora.trader.v1` handoff is for @kapustazh. The direct X purchase walkthrough is tracked in [#11](https://github.com/SWOFART/Kantora/issues/11).
 
 ## Deployment
 

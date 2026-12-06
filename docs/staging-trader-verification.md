@@ -1,5 +1,7 @@
 ## Hedera testnet staging check
 
+> **Historical staging log:** This document records an earlier pre-migration staging check on `kantora.ikodo.dev`. Current production runs on Railway at **https://kantora.kapustazh.dev** (see [`README.md`](../README.md) and [`docs/ledger.md`](ledger.md)).
+
 Checked on 2026-12-05 at 22:18 UTC (23:18 Berlin). Staging was built from [`b112fd3`](https://github.com/SWOFART/Kantora/commit/b112fd39191f65701516d8ec1aeb29514cab1b09), including #45, with a staging-only configuration and a fail-closed benefit endpoint. The running Trader container received its signer from staging secrets.
 
 | Check | Observed result |

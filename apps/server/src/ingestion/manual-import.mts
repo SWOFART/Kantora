@@ -34,6 +34,8 @@ import {
   ingestXTimelinePosts,
   parseXPostUrl,
   type XPostLookupResult,
+  type XRawTweet,
+  type XResolvedUser,
 } from './x-client.mts';
 
 export interface ManualImportDependencies {
@@ -69,6 +71,92 @@ function receiptMentionsWallet(receipt: EvmTransactionReceipt, walletAddress: st
   return false;
 }
 
+function readRecord(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TypeError(`${label} must be an object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+/**
+ * Validates an owner-relayed X API v2 lookup payload of the shape
+ * `{ post: { id, author_id, text, created_at, referenced_tweets?, entities? }, author?: { id, username, name? } }`.
+ */
+export function parseRelayedXLookup(raw: unknown, expectedPostId: string): XPostLookupResult {
+  const record = readRecord(raw, 'body.relayedLookup');
+  const post = readRecord(record.post, 'body.relayedLookup.post');
+  const id = readNonEmptyString(post.id, 'body.relayedLookup.post.id');
+  if (id !== expectedPostId) {
+    throw new TypeError('body.relayedLookup.post.id must match the post ID in body.url');
+  }
+  const authorId = readNonEmptyString(post.author_id, 'body.relayedLookup.post.author_id');
+  if (!/^\d+$/.test(authorId)) {
+    throw new TypeError('body.relayedLookup.post.author_id must be a numeric X user ID');
+  }
+  const text = readNonEmptyString(post.text, 'body.relayedLookup.post.text');
+  const createdAt = readNonEmptyString(post.created_at, 'body.relayedLookup.post.created_at');
+  if (Number.isNaN(Date.parse(createdAt))) {
+    throw new TypeError('body.relayedLookup.post.created_at must be an ISO timestamp');
+  }
+  let referencedTweets: XRawTweet['referenced_tweets'];
+  if (post.referenced_tweets !== undefined) {
+    if (!Array.isArray(post.referenced_tweets)) {
+      throw new TypeError('body.relayedLookup.post.referenced_tweets must be an array');
+    }
+    referencedTweets = post.referenced_tweets.map((entry, index) => {
+      const ref = readRecord(entry, `body.relayedLookup.post.referenced_tweets[${String(index)}]`);
+      if (ref.type !== 'retweeted' && ref.type !== 'quoted' && ref.type !== 'replied_to') {
+        throw new TypeError('referenced_tweets[].type must be retweeted, quoted, or replied_to');
+      }
+      return { type: ref.type, id: readNonEmptyString(ref.id, 'referenced_tweets[].id') };
+    });
+  }
+  let entities: XRawTweet['entities'];
+  if (post.entities !== undefined) {
+    const rawEntities = readRecord(post.entities, 'body.relayedLookup.post.entities');
+    if (rawEntities.urls !== undefined) {
+      if (!Array.isArray(rawEntities.urls)) {
+        throw new TypeError('body.relayedLookup.post.entities.urls must be an array');
+      }
+      entities = {
+        urls: rawEntities.urls.map((entry) => {
+          const url = readRecord(entry, 'entities.urls[]');
+          return {
+            ...(typeof url.url === 'string' ? { url: url.url } : {}),
+            ...(typeof url.expanded_url === 'string' ? { expanded_url: url.expanded_url } : {}),
+            ...(typeof url.unwound_url === 'string' ? { unwound_url: url.unwound_url } : {}),
+          };
+        }),
+      };
+    }
+  }
+  let author: XResolvedUser | undefined;
+  if (record.author !== undefined) {
+    const rawAuthor = readRecord(record.author, 'body.relayedLookup.author');
+    const authorRecordId = readNonEmptyString(rawAuthor.id, 'body.relayedLookup.author.id');
+    if (authorRecordId !== authorId) {
+      throw new TypeError('body.relayedLookup.author.id must match post.author_id');
+    }
+    author = {
+      id: authorRecordId,
+      username: readNonEmptyString(rawAuthor.username, 'body.relayedLookup.author.username'),
+      ...(typeof rawAuthor.name === 'string' && rawAuthor.name.length > 0 ? { name: rawAuthor.name } : {}),
+    };
+  }
+  return {
+    post: {
+      id,
+      author_id: authorId,
+      text,
+      created_at: createdAt,
+      ...(referencedTweets === undefined ? {} : { referenced_tweets: referencedTweets }),
+      ...(entities === undefined ? {} : { entities }),
+    },
+    ...(author === undefined ? {} : { author }),
+    rateLimit: { limit: null, remaining: null, resetAt: null },
+  };
+}
+
 export async function handleManualImport(
   body: Record<string, unknown>,
   auth: SourceAuthContext,
@@ -94,7 +182,18 @@ export async function handleManualImport(
   }
 
   if (kind === 'x_post') {
-    if (deps.fetchXPostById === undefined) {
+    const rawUrl = readNonEmptyString(body.url, 'body.url');
+    const { postId, handle: urlHandle } = parseXPostUrl(rawUrl);
+    let lookup: XPostLookupResult;
+    if (deps.fetchXPostById !== undefined) {
+      // Server-side X lookup is authoritative whenever it is configured.
+      lookup = await deps.fetchXPostById(postId);
+    } else if (body.relayedLookup !== undefined) {
+      // Owner relay: an owner-authenticated client fetched the post from the
+      // X API v2 itself and forwards the raw payload. Only accepted when the
+      // server has no X credentials of its own.
+      lookup = parseRelayedXLookup(body.relayedLookup, postId);
+    } else {
       return {
         status: 503,
         body: {
@@ -103,9 +202,6 @@ export async function handleManualImport(
         },
       };
     }
-    const rawUrl = readNonEmptyString(body.url, 'body.url');
-    const { postId, handle: urlHandle } = parseXPostUrl(rawUrl);
-    const lookup = await deps.fetchXPostById(postId);
     if (lookup.post === null) {
       return {
         status: 404,
