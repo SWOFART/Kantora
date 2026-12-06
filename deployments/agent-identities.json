@@ -3,10 +3,10 @@
   "network": "sepolia",
   "chainId": 11155111,
   "rootDomain": "kantora.eth",
-  "registryAddress": "0x00000000000c2e074ec69a0dfb2997ba6c7d2e1e",
-  "resolverAddress": "0x8fade66b79cc9f707ab26799354482eb93a5b7dd",
+  "registryAddress": "0xb458d6a3a77919449d03e7a6903c26827c1ec43f",
+  "resolverAddress": "0x4c4470aAdEe137062cF6E9973129E3bE0112543f",
   "nameWrapperAddress": "0x0635513f179d50a207757e05759cbd106d7dfce8",
-  "ownerAddress": null,
+  "ownerAddress": "0x3a82dE5581725A9C5EB532D19Bd71f9A42502085",
   "hcs14Registry": "hedera-hcs14",
   "agents": [
     {
@@ -32,7 +32,8 @@
         "kantora.expires_at"
       ],
       "hcs14TopicId": "0.0.11754709",
-      "hcs14SequenceNumber": "1"
+      "hcs14SequenceNumber": "1",
+      "hcs14RegisteredUaid": "uaid:aid:kantora-orchestrator;uid=kantora.eth;registry=hedera-hcs14;proto=hcs-14;nativeId=hedera:testnet:0.0.11754701"
     },
     {
       "subnameLabel": "research",
@@ -47,21 +48,13 @@
         "ed25519-key-rotation"
       ],
       "expiresAt": "2027-12-31T23:59:59Z",
-      "scopedUpdater": null,
+      "scopedUpdater": "0x292d3FCA76142E0C6136B934563f3A0750b633eb",
       "allowedKeys": [
-        "url",
-        "description",
-        "kantora.role",
-        "kantora.capabilities",
-        "kantora.endpoints",
-        "kantora.payment",
-        "kantora.hedera.account",
-        "kantora.hedera.network",
-        "kantora.hcs14",
-        "kantora.expires_at"
+        "url"
       ],
       "hcs14TopicId": "0.0.11754709",
-      "hcs14SequenceNumber": "1"
+      "hcs14SequenceNumber": "1",
+      "hcs14RegisteredUaid": "uaid:aid:kantora-research;uid=research.kantora.eth;registry=hedera-hcs14;proto=hcs-14;nativeId=hedera:testnet:0.0.11754703"
     },
     {
       "subnameLabel": "trader",
@@ -90,7 +83,8 @@
         "kantora.expires_at"
       ],
       "hcs14TopicId": "0.0.11754709",
-      "hcs14SequenceNumber": "1"
+      "hcs14SequenceNumber": "1",
+      "hcs14RegisteredUaid": "uaid:aid:kantora-trader;uid=trader.kantora.eth;registry=hedera-hcs14;proto=hcs-14;nativeId=hedera:testnet:0.0.11754702"
     },
     {
       "subnameLabel": "treasury",
@@ -117,7 +111,8 @@
         "kantora.expires_at"
       ],
       "hcs14TopicId": "0.0.11754709",
-      "hcs14SequenceNumber": "1"
+      "hcs14SequenceNumber": "1",
+      "hcs14RegisteredUaid": "uaid:aid:kantora-treasury;uid=treasury.kantora.eth;registry=hedera-hcs14;proto=hcs-14;nativeId=hedera:testnet:0.0.11754701"
     },
     {
       "subnameLabel": "expired",

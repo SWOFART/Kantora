@@ -1,30 +1,27 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, Wallet, id as keccakId, namehash } from 'ethers';
+import { Interface, Wallet, dnsEncode, id, isError, namehash } from 'ethers';
 import {
   SEPOLIA_CHAIN_ID,
-  checkScopedRecordUpdate,
   type AgentIdentityRecord,
 } from '@kantora/contracts/agent-identity';
 import { loadServerConfig } from '../config.mts';
 import {
   DEFAULT_SEPOLIA_ENS_RPC_URL,
   createAgentDirectory,
+  createSepoliaEnsProvider,
+  createSepoliaEnsReader,
   loadAgentIdentityDirectoryFromPath,
 } from './agent-directory.mts';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(CURRENT_DIR, '..', '..', '..', '..');
 
-const ENS_REGISTRY_WRITE_ABI = [
-  'function owner(bytes32 node) view returns (address)',
-  'function setSubnodeRecord(bytes32 node, bytes32 label, address owner, address resolver, uint64 ttl) external',
-];
-
-const PUBLIC_RESOLVER_WRITE_ABI = [
-  'function setText(bytes32 node, string key, string value) external',
-  'function setAddr(bytes32 node, address a) external',
-];
+const RESOLVER_WRITE = new Interface([
+  'function multicall(bytes[] calls) returns (bytes[])',
+  'function setText(bytes name, string key, string value)',
+  'function setAddress(bytes name, uint256 coinType, bytes value)',
+]);
 
 function buildTextRecords(agent: AgentIdentityRecord): ReadonlyArray<readonly [string, string]> {
   const records: Array<readonly [string, string]> = [
@@ -55,6 +52,8 @@ function buildTextRecords(agent: AgentIdentityRecord): ReadonlyArray<readonly [s
 
 async function main(): Promise<void> {
   const dryRun = process.argv.includes('--dry-run');
+  const prepare = process.argv.includes('--prepare');
+  const verify = process.argv.includes('--verify');
   const config = loadServerConfig(REPO_ROOT);
   const directoryConfig = loadAgentIdentityDirectoryFromPath(
     resolve(REPO_ROOT, 'deployments/agent-identities.json'),
@@ -65,7 +64,7 @@ async function main(): Promise<void> {
   const directory = createAgentDirectory({
     directory: directoryConfig,
     manifest: config.hederaManifest,
-    stagingUrl: config.publicStagingUrl,
+    stagingUrl: process.env.PUBLIC_STAGING_URL?.trim() || config.hederaManifest.stagingUrl,
     rootDomainOverride: rootDomain,
     hcsTopicId: process.env.KANTORA_HCS_TOPIC_ID?.trim() || null,
     hcs14TopicIdOverride: process.env.KANTORA_HCS14_TOPIC_ID?.trim() || null,
@@ -82,7 +81,9 @@ async function main(): Promise<void> {
     role: agent.role,
     node: namehash(agent.ensName),
     records: Object.fromEntries(buildTextRecords(agent)),
-    evmAddressBinding: agent.bindings.evmAddress,
+    // The parent address is the owner’s ENS profile address.
+    evmAddressBinding: agent.ensName === directory.rootDomain ? null : agent.bindings.evmAddress,
+    scopedUpdater: agent.updatePermissions.scopedUpdater,
     allowedKeys: agent.updatePermissions.allowedKeys,
   }));
 
@@ -106,93 +107,112 @@ async function main(): Promise<void> {
     return;
   }
 
-  const privateKey = process.env.ENS_SEPOLIA_PRIVATE_KEY?.trim();
-  if (!privateKey) {
-    throw new Error(
-      'Missing ENS_SEPOLIA_PRIVATE_KEY. Set ENS_SEPOLIA_PRIVATE_KEY (Sepolia ETH owner/updater key) and ENS_ROOT_DOMAIN, or pass --dry-run.',
-    );
+  const provider = createSepoliaEnsProvider(rpcUrl);
+  const reader = createSepoliaEnsReader({ rpcUrl });
+  const network = await provider.getNetwork();
+  if (network.chainId !== BigInt(SEPOLIA_CHAIN_ID)) {
+    throw new Error('ENS publication requires Ethereum Sepolia');
   }
 
-  const provider = new JsonRpcProvider(rpcUrl, SEPOLIA_CHAIN_ID, { staticNetwork: true });
-  const signer = new Wallet(privateKey, provider);
-  const actorAddress = await signer.getAddress();
-  const registry = new Contract(directoryConfig.registryAddress, ENS_REGISTRY_WRITE_ABI, signer);
-  const resolver = new Contract(directoryConfig.resolverAddress, PUBLIC_RESOLVER_WRITE_ABI, signer);
-  const rootNode = namehash(rootDomain);
-  const ownerFn = registry.getFunction('owner');
-  const setSubnodeRecordFn = registry.getFunction('setSubnodeRecord');
-  const setTextFn = resolver.getFunction('setText');
-  const setAddrFn = resolver.getFunction('setAddr');
+  const root = await reader.lookup(rootDomain);
+  const actorAddress = root.ownerAddress;
+  if (actorAddress === null) {
+    throw new Error(`Register ${rootDomain} in ENSv2 on Sepolia first`);
+  }
 
-  const currentRootOwner = String((await ownerFn(rootNode)) as unknown).toLowerCase();
-  const isRootOwner = currentRootOwner === actorAddress.toLowerCase();
-
-  const receipts: Array<{ ensName: string; action: string; txHash: string }> = [];
-
-  for (const agent of activeAgents) {
-    const node = namehash(agent.ensName);
-    const isSubname = agent.ensName !== rootDomain;
-    if (isSubname && isRootOwner) {
-      const label = agent.ensName.slice(0, -(rootDomain.length + 1));
-      const delegatedOwner = agent.updatePermissions.scopedUpdater ?? actorAddress;
-      const tx = (await setSubnodeRecordFn(
-        rootNode,
-        keccakId(label),
-        delegatedOwner,
-        directoryConfig.resolverAddress,
-        0n,
-      )) as { hash: string; wait: () => Promise<unknown> };
-      await tx.wait();
-      receipts.push({ ensName: agent.ensName, action: 'setSubnodeRecord', txHash: tx.hash });
+  const prepared = await Promise.all(plan.map(async (agent) => {
+    const current = agent.ensName === rootDomain ? root : await reader.lookup(agent.ensName);
+    if (current.ownerAddress !== actorAddress || current.resolverAddress === null) {
+      throw new Error(`Set up ${agent.ensName} in ENS Explorer with the root owner and an ENSv2 resolver`);
     }
 
-    for (const [key, value] of buildTextRecords(agent)) {
-      if (!isRootOwner) {
-        const decision = checkScopedRecordUpdate({
-          targetEnsName: agent.ensName,
-          actorAddress,
-          delegatedEnsName: agent.ensName,
-          delegatedUpdaterAddress: agent.updatePermissions.scopedUpdater,
-          allowedKeys: agent.updatePermissions.allowedKeys,
-          requestedKey: key,
-        });
-        if (!decision.allowed) {
-          throw new Error(`Scoped update denied for ${agent.ensName} (${key}): ${decision.detail}`);
+    const name = dnsEncode(agent.ensName);
+    const changedKeys = Object.keys(agent.records).filter((key) => current.texts[key] !== agent.records[key]);
+    const calls = changedKeys.map((key) => RESOLVER_WRITE.encodeFunctionData('setText', [
+      name, key, agent.records[key],
+    ]));
+    const evmAddress = agent.evmAddressBinding;
+    const addressChanged = evmAddress !== null &&
+      current.resolvedEvmAddress !== evmAddress.toLowerCase();
+    if (addressChanged) {
+      calls.push(RESOLVER_WRITE.encodeFunctionData('setAddress', [name, 60, evmAddress]));
+    }
+
+    const transaction = calls.length === 0 ? null : {
+      from: actorAddress,
+      to: current.resolverAddress,
+      data: RESOLVER_WRITE.encodeFunctionData('multicall', [calls]),
+    };
+    return { ensName: agent.ensName, resolverAddress: current.resolverAddress, changedKeys, addressChanged, calls, transaction };
+  }));
+
+  if (verify) {
+    const permissionChecks: Array<{ ensName: string; key: string; allowed: boolean; expected: boolean }> = [];
+    const scopeError = id('EACUnauthorizedAccountRoles(uint256,uint256,address)').slice(0, 10);
+    for (const agent of plan) {
+      const updater = agent.scopedUpdater;
+      if (updater === null) continue;
+      for (const { ensName, resolverAddress } of prepared) {
+        const keys = ensName === agent.ensName ? [...agent.allowedKeys, 'description'] : ['url'];
+        for (const key of new Set(keys)) {
+          const expected = ensName === agent.ensName && agent.allowedKeys.includes(key);
+          const data = RESOLVER_WRITE.encodeFunctionData('setText', [
+            dnsEncode(ensName), key, 'https://kantora.ikodo.dev',
+          ]);
+          let allowed = true;
+          try {
+            await provider.call({ from: updater, to: resolverAddress, data });
+          } catch (error) {
+            if (!isError(error, 'CALL_EXCEPTION') || !error.data?.startsWith(scopeError)) throw error;
+            allowed = false;
+          }
+          permissionChecks.push({ ensName, key, allowed, expected });
         }
       }
-      const tx = (await setTextFn(node, key, value)) as {
-        hash: string;
-        wait: () => Promise<unknown>;
-      };
-      await tx.wait();
-      receipts.push({ ensName: agent.ensName, action: `setText:${key}`, txHash: tx.hash });
     }
+    const records = prepared.map(({ ensName, changedKeys, addressChanged }) => ({
+      ensName, changedKeys, addressChanged,
+    }));
+    const ok = records.every(({ changedKeys, addressChanged }) => changedKeys.length === 0 && !addressChanged)
+      && permissionChecks.every(({ allowed, expected }) => allowed === expected);
+    console.log(JSON.stringify({ ok, network: 'sepolia', records, permissionChecks }, null, 2));
+    if (!ok) process.exitCode = 1;
+    return;
+  }
 
-    if (agent.bindings.evmAddress !== null) {
-      const tx = (await setAddrFn(node, agent.bindings.evmAddress)) as {
-        hash: string;
-        wait: () => Promise<unknown>;
-      };
-      await tx.wait();
-      receipts.push({ ensName: agent.ensName, action: 'setAddr', txHash: tx.hash });
+  for (const { transaction } of prepared) {
+    if (transaction !== null) {
+      await provider.call(transaction);
     }
   }
 
-  console.log(
-    JSON.stringify(
-      {
-        ok: true,
-        network: 'sepolia',
-        chainId: SEPOLIA_CHAIN_ID,
-        rootDomain,
-        actorAddress,
-        txCount: receipts.length,
-        receipts,
-      },
-      null,
-      2,
-    ),
-  );
+  if (prepare) {
+    console.log(JSON.stringify({
+      ok: true, mode: 'prepare', network: 'sepolia', chainId: SEPOLIA_CHAIN_ID, rootDomain, prepared,
+    }, null, 2));
+    return;
+  }
+
+  const privateKey = process.env.ENS_SEPOLIA_PRIVATE_KEY?.trim();
+  if (!privateKey) {
+    throw new Error('Use --prepare for unsigned wallet transactions, or set ENS_SEPOLIA_PRIVATE_KEY locally');
+  }
+  const signer = new Wallet(privateKey, provider);
+  if (signer.address.toLowerCase() !== actorAddress) {
+    throw new Error(`ENS_SEPOLIA_PRIVATE_KEY must belong to the ENSv2 owner of ${rootDomain}`);
+  }
+  const receipts: Array<{ ensName: string; txHash: string }> = [];
+  for (const { ensName, transaction } of prepared) {
+    if (transaction !== null) {
+      const sent = await signer.sendTransaction(transaction);
+      console.error(`${ensName}: ${sent.hash}`);
+      await sent.wait(1, 120_000);
+      receipts.push({ ensName, txHash: sent.hash });
+    }
+  }
+  console.log(JSON.stringify({
+    ok: true, network: 'sepolia', chainId: SEPOLIA_CHAIN_ID, rootDomain, actorAddress, receipts,
+  }, null, 2));
 }
 
 main().catch((error: unknown) => {

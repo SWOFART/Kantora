@@ -12,6 +12,7 @@ import {
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(CURRENT_DIR, '..', '..', '..');
+const REGISTERED_TRADER_UAID = 'uaid:aid:TraderRegistration;uid=trader.kantora.eth';
 
 function makeDeps(onchainReader) {
   const manifest = loadManifestFromPath(
@@ -21,7 +22,12 @@ function makeDeps(onchainReader) {
     resolve(REPO_ROOT, 'deployments/agent-identities.json'),
   );
   const agentDirectory = createAgentDirectory({
-    directory: directoryConfig,
+    directory: {
+      ...directoryConfig,
+      agents: directoryConfig.agents.map((entry) => entry.subnameLabel === 'trader'
+        ? { ...entry, hcs14RegisteredUaid: REGISTERED_TRADER_UAID }
+        : entry),
+    },
     manifest,
     stagingUrl: 'https://kantora.ikodo.dev',
     hcsTopicId: '0.0.555111',
@@ -70,7 +76,11 @@ test('GET /agents and GET /agents/{ensName} handle resolved, on-chain, missing, 
           texts: {
             url: 'https://kantora.ikodo.dev',
             'kantora.role': 'trader',
+            'kantora.hcs14': REGISTERED_TRADER_UAID,
             'kantora.hedera.account': '0.0.777888',
+            'kantora.payment': JSON.stringify({
+              protocol: 'x402', network: 'hedera:testnet', asset: '0.0.123', priceBaseUnits: '42',
+            }),
             'kantora.capabilities': 'uniswap-v4-reference-quote,saucerswap-v2-execution',
           },
         };
@@ -114,6 +124,9 @@ test('GET /agents and GET /agents/{ensName} handle resolved, on-chain, missing, 
     const onchainBody = await onchainRes.json();
     assert.equal(onchainBody.resolutionSource, 'sepolia_ens_onchain');
     assert.equal(onchainBody.bindings.accountId, '0.0.777888');
+    assert.equal(onchainBody.bindings.verified, false);
+    assert.equal(onchainBody.paymentPreferences.asset, '0.0.123');
+    assert.equal(onchainBody.paymentPreferences.priceBaseUnits, '42');
     assert.equal(onchainBody.bindings.evmAddress, '0x3333333333333333333333333333333333333333');
     assert.equal(onchainBody.hcs14.topicId, '0.0.555222');
     assert.equal(onchainBody.hcs14.resolutionStatus, 'published_onchain');
@@ -123,6 +136,8 @@ test('GET /agents and GET /agents/{ensName} handle resolved, on-chain, missing, 
     const fallbackBody = await fallbackRes.json();
     assert.equal(fallbackBody.resolutionSource, 'configured_directory');
     assert.equal(fallbackBody.role, 'research');
+    assert.equal(fallbackBody.hcs14.topicId, null);
+    assert.equal(fallbackBody.hcs14.resolutionStatus, 'ready_pending_topic');
     assert.equal(fallbackBody.endpoints.researchSignals, 'https://kantora.ikodo.dev/research/signals');
 
     const missingRes = await fetch(`${baseUrl}/agents/unknown.kantora.eth`);

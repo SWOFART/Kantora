@@ -43,14 +43,9 @@ async function main(): Promise<void> {
     return;
   }
 
-  const config = loadServerConfig(REPO_ROOT);
-  const directoryConfig = loadAgentIdentityDirectoryFromPath(
-    resolve(REPO_ROOT, 'deployments/agent-identities.json'),
-  );
   const rpcUrl = process.env.ENS_SEPOLIA_RPC_URL?.trim() || DEFAULT_SEPOLIA_ENS_RPC_URL;
   const onchainReader = createSepoliaEnsReader({
     rpcUrl,
-    registryAddress: directoryConfig.registryAddress,
   });
 
   if (onchainOnly) {
@@ -61,6 +56,11 @@ async function main(): Promise<void> {
     }
     return;
   }
+
+  const config = loadServerConfig(REPO_ROOT);
+  const directoryConfig = loadAgentIdentityDirectoryFromPath(
+    resolve(REPO_ROOT, 'deployments/agent-identities.json'),
+  );
 
   const directory = createAgentDirectory({
     directory: directoryConfig,

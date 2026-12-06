@@ -6,6 +6,7 @@ import {
   Client,
   PrivateKey,
   TopicCreateTransaction,
+  TopicId,
   TopicMessageSubmitTransaction,
 } from '@hiero-ledger/sdk';
 import {
@@ -31,15 +32,16 @@ function parseOperatorKey(raw: string): PrivateKey {
 
 async function main(): Promise<void> {
   const dryRun = process.argv.includes('--dry-run');
+  const identityOnly = process.argv.includes('--identity-only');
   const identitiesPath = resolve(REPO_ROOT, 'deployments/agent-identities.json');
   const manifestPath = resolve(REPO_ROOT, 'deployments/hedera-testnet.manifest.json');
-  const stagingUrl = process.env.PUBLIC_STAGING_URL?.trim() || 'https://kantora.ikodo.dev';
   const rootDomain = process.env.ENS_ROOT_DOMAIN?.trim() || undefined;
 
   const directoryConfig = parseAgentIdentityDirectory(
     JSON.parse(readFileSync(identitiesPath, 'utf8')) as unknown,
   );
   const manifest = loadManifestFromPath(manifestPath);
+  const stagingUrl = process.env.PUBLIC_STAGING_URL?.trim() || manifest.stagingUrl;
   const directory = createAgentDirectory({
     directory: directoryConfig,
     manifest,
@@ -47,6 +49,14 @@ async function main(): Promise<void> {
     ...(rootDomain === undefined ? {} : { rootDomainOverride: rootDomain }),
   });
 
+  const agents = directory.listActive().filter((agent) => !identityOnly || agent.role === 'research');
+  if (agents.length === 0) {
+    throw new Error('No active agent identity to publish');
+  }
+  const uaidByName = new Map(agents.map((agent) => [agent.ensName, agent.hcs14.uaid]));
+  const uaidForEntry = (entry: AgentIdentityDirectoryConfig['agents'][number]) => uaidByName.get(
+    entry.subnameLabel === null ? directory.rootDomain : `${entry.subnameLabel}.${directory.rootDomain}`,
+  );
   const hcs14Profile = {
     p: 'hcs-14',
     op: 'register',
@@ -54,7 +64,7 @@ async function main(): Promise<void> {
     network: `hedera:${manifest.network}`,
     rootDomain: directory.rootDomain,
     stagingUrl,
-    agents: directory.listActive().map((agent) => ({
+    agents: agents.map((agent) => ({
       ensName: agent.ensName,
       role: agent.role,
       uaid: agent.hcs14.uaid,
@@ -72,7 +82,7 @@ async function main(): Promise<void> {
           ok: true,
           mode: 'dry-run',
           plannedTopics: [
-            { purpose: 'decision-attestations (#12)', memo: 'kantora:testnet:decision-audit:v1' },
+            ...(!identityOnly ? [{ purpose: 'decision-attestations (#12)', memo: 'kantora:testnet:decision-audit:v1' }] : []),
             { purpose: 'hcs14-agent-identity (#13)', memo: 'kantora:testnet:hcs14-identity:v1' },
           ],
           hcs14RegistrationPayload: hcs14Profile,
@@ -97,44 +107,53 @@ async function main(): Promise<void> {
   const client = Client.forTestnet().setOperator(operatorId, operatorKey);
 
   try {
-    const decisionTopicTx = await new TopicCreateTransaction()
-      .setTopicMemo('kantora:testnet:decision-audit:v1')
-      .setSubmitKey(operatorKey.publicKey)
-      .execute(client);
-    const decisionReceipt = await decisionTopicTx.getReceipt(client);
-    const decisionTopicId = decisionReceipt.topicId?.toString();
-    if (!decisionTopicId) {
-      throw new Error('Failed to create decision audit HCS topic');
+    let decisionTopicId: string | undefined;
+    if (!identityOnly) {
+      const decisionTopicTx = await new TopicCreateTransaction()
+        .setTopicMemo('kantora:testnet:decision-audit:v1')
+        .setSubmitKey(operatorKey.publicKey)
+        .execute(client);
+      decisionTopicId = (await decisionTopicTx.getReceipt(client)).topicId?.toString();
+      if (!decisionTopicId) {
+        throw new Error('Failed to create decision audit HCS topic');
+      }
     }
 
-    const identityTopicTx = await new TopicCreateTransaction()
-      .setTopicMemo('kantora:testnet:hcs14-identity:v1')
-      .setSubmitKey(operatorKey.publicKey)
-      .execute(client);
-    const identityReceipt = await identityTopicTx.getReceipt(client);
-    const identityTopicId = identityReceipt.topicId?.toString();
-    if (!identityTopicId) {
+    const existing = process.env.KANTORA_HCS14_TOPIC_ID?.trim();
+    let identityTopicId = existing ? TopicId.fromString(existing).toString() : undefined;
+    if (identityTopicId === undefined) {
+      const identityTopicTx = await new TopicCreateTransaction()
+        .setTopicMemo('kantora:testnet:hcs14-identity:v1')
+        .setSubmitKey(operatorKey.publicKey)
+        .execute(client);
+      identityTopicId = (await identityTopicTx.getReceipt(client)).topicId?.toString();
+    }
+    if (identityTopicId === undefined) {
       throw new Error('Failed to create HCS-14 identity topic');
     }
+    console.error(`HCS-14 topic: ${identityTopicId}`);
 
     const submitTx = await new TopicMessageSubmitTransaction()
       .setTopicId(identityTopicId)
       .setMessage(JSON.stringify(hcs14Profile))
       .execute(client);
     const submitReceipt = await submitTx.getReceipt(client);
-    const sequenceNumber = submitReceipt.topicSequenceNumber?.toString() ?? '1';
+    const sequenceNumber = submitReceipt.topicSequenceNumber?.toString();
+    if (!sequenceNumber) {
+      throw new Error(`Missing sequence number for ${submitTx.transactionId.toString()}`);
+    }
 
     const updated: AgentIdentityDirectoryConfig = {
       ...directoryConfig,
-      agents: directoryConfig.agents.map((entry) =>
-        entry.subnameLabel === 'expired'
-          ? entry
-          : {
-              ...entry,
-              hcs14TopicId: identityTopicId,
-              hcs14SequenceNumber: sequenceNumber,
-            },
-      ),
+      agents: directoryConfig.agents.map((entry) => {
+        const registeredUaid = uaidForEntry(entry);
+        return registeredUaid === undefined ? entry : {
+          ...entry,
+          hcs14TopicId: identityTopicId,
+          hcs14SequenceNumber: sequenceNumber,
+          hcs14RegisteredUaid: registeredUaid,
+        };
+      }),
     };
     writeFileSync(identitiesPath, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
 
@@ -146,6 +165,7 @@ async function main(): Promise<void> {
           decisionAuditTopicId: decisionTopicId,
           hcs14TopicId: identityTopicId,
           hcs14SequenceNumber: sequenceNumber,
+          mirrorMessageUrl: `https://testnet.mirrornode.hedera.com/api/v1/topics/${identityTopicId}/messages/${sequenceNumber}`,
           updatedIdentitiesFile: 'deployments/agent-identities.json',
           envHints: {
             KANTORA_HCS_TOPIC_ID: decisionTopicId,

@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import {
+  canonicalizeJson,
   readEvmAddress,
   readHederaEntityId,
   readIsoUtcTimestamp,
@@ -179,6 +181,7 @@ export interface ConfiguredAgentEntry {
   allowedKeys: readonly string[];
   hcs14TopicId: string | null;
   hcs14SequenceNumber: string | null;
+  hcs14RegisteredUaid?: string;
 }
 
 export interface AgentIdentityDirectoryConfig {
@@ -234,13 +237,34 @@ export function normalizeEnsName(raw: string): string | null {
 export function formatHcs14Uaid(input: {
   role: AgentRole;
   rootDomain: string;
-  hederaNetwork: 'testnet';
-  accountId: string | null;
+  profileBaseUrl?: string;
 }): string {
   const domain = normalizeEnsName(input.rootDomain) ?? 'kantora.eth';
   const subname = input.role === 'orchestrator' ? domain : `${input.role}.${domain}`;
-  const nativeId = input.accountId ?? `pending-${input.role}`;
-  return `uaid:aid:kantora-${input.role};uid=${subname};registry=hedera-hcs14;proto=hcs-14;nativeId=hedera:${input.hederaNetwork}:${nativeId}`;
+  const nativeId = new URL(`/agents/${subname}`, input.profileBaseUrl ?? 'https://kantora.ikodo.dev').href;
+  const registry = 'hedera-hcs14';
+  const protocol = 'rest';
+  const canonical = canonicalizeJson({
+    registry,
+    name: subname,
+    version: '1.0.0',
+    protocol,
+    nativeId,
+    skills: [],
+  });
+  const digest = createHash('sha384').update(canonical).digest();
+  const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let remaining = BigInt(`0x${digest.toString('hex')}`);
+  let encoded = '';
+  while (remaining > 0n) {
+    encoded = alphabet[Number(remaining % 58n)] + encoded;
+    remaining /= 58n;
+  }
+  for (const byte of digest) {
+    if (byte !== 0) break;
+    encoded = '1' + encoded;
+  }
+  return `uaid:aid:${encoded};uid=${subname};registry=${registry};proto=${protocol};nativeId=${nativeId}`;
 }
 
 export function checkScopedRecordUpdate(input: {
@@ -392,6 +416,9 @@ function parseConfiguredAgent(raw: unknown, index: number): ConfiguredAgentEntry
     allowedKeys,
     hcs14TopicId: readOptionalHederaId(obj.hcs14TopicId, `agents[${String(index)}].hcs14TopicId`),
     hcs14SequenceNumber,
+    ...(obj.hcs14RegisteredUaid === undefined ? {} : {
+      hcs14RegisteredUaid: readNonEmptyString(obj.hcs14RegisteredUaid, `agents[${String(index)}].hcs14RegisteredUaid`),
+    }),
   };
 }
 

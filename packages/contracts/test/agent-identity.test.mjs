@@ -88,11 +88,9 @@ test('formatHcs14Uaid builds deterministic Hedera testnet UAIDs', () => {
   const uaid = formatHcs14Uaid({
     role: 'research',
     rootDomain: 'kantora.eth',
-    hederaNetwork: 'testnet',
-    accountId: '0.0.123456',
   });
   assert.equal(
     uaid,
-    'uaid:aid:kantora-research;uid=research.kantora.eth;registry=hedera-hcs14;proto=hcs-14;nativeId=hedera:testnet:0.0.123456',
+    'uaid:aid:4x8y7A9P2s8JQ4XwSWPz4fPz3wbJNTv7pFQ4HHGHLw4sAYqjR8J5UcfDazQ4gEWZwu;uid=research.kantora.eth;registry=hedera-hcs14;proto=rest;nativeId=https://kantora.ikodo.dev/agents/research.kantora.eth',
   );
 });
