@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ArrowUpRight, ChevronDown } from 'lucide-react'
 
 interface Destination {
   href: string
@@ -19,9 +19,9 @@ export function Tabs({label, items, variant}: {label: string; items: Destination
   )
 }
 
-export function PrimaryNav({items}: {items: Destination[]}) {
+export function PrimaryNav({items, label = 'Main navigation'}: {items: Destination[]; label?: string}) {
   return (
-    <nav aria-label="Main navigation" className="primary-nav">
+    <nav aria-label={label} className="primary-nav">
       {items.map(({href, label, active}) => (
         <a key={href} href={href} aria-current={active ? 'page' : undefined}>{label}</a>
       ))}
@@ -48,4 +48,20 @@ export function Expandable({title, children}: {title: string; children: ReactNod
 
 export function Empty({children, error = false}: {children: ReactNode; error?: boolean}) {
   return <p role={error ? 'alert' : 'status'} data-slot="empty">{children}</p>
+}
+
+export function External({url, children}: {url: string; children: ReactNode}) {
+  if (!url.startsWith('https://')) return <>{children}</>
+  return <a className="external" href={url} target="_blank" rel="noreferrer">{children}<ArrowUpRight size={14}/></a>
+}
+
+export function Fields({items}: {items: [string, ReactNode][]}) {
+  return <dl>{items.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+}
+
+export function SkipLink() {
+  return <a className="skip" href="#content" onClick={event => {
+    event.preventDefault()
+    document.getElementById('content')?.focus()
+  }}>Skip to content</a>
 }

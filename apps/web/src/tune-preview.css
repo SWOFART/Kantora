@@ -105,7 +105,7 @@
   mask-image: linear-gradient(black 55%, transparent 98%);
 }
 
-[data-tune][data-tone=dark] :is(header, .watch-card, .source-setup, .owner-bar, [data-slot=timeline], [data-slot=expandable], [data-slot=empty], dl) {
+[data-tune][data-tone=dark] :is(header, .watch-card, .source-setup, [data-slot=timeline], [data-slot=expandable], [data-slot=empty], dl) {
   border-color: var(--line);
   background: var(--tune-paper);
 }

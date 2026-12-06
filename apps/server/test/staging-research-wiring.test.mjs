@@ -1,3 +1,4 @@
+import { signInAdmin } from './owner-session-fixture.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
@@ -10,7 +11,7 @@ import {
 } from '../../../packages/contracts/fixtures/events.mts';
 import { verifySignedResearchSignal } from '../../../packages/contracts/src/signed-signals.mts';
 import { createKantoraHttpServer } from '../src/http.mts';
-import { createOwnerAuthResolver } from '../src/http/owner-auth.mts';
+import { createOwnerSessions } from '../src/http/owner-auth.mts';
 import { createResearchHttpHandler } from '../src/http/research-routes.mts';
 import { InMemoryDurableIngestionStore } from '../src/ingestion/event-store.mts';
 import { createHederaMirrorClient } from '../src/ingestion/live-fetchers.mts';
@@ -183,6 +184,7 @@ test('staging HTTP server exposes /research/offers, /research/signals with Idemp
   assert.equal(tickStatus.details?.x402Ready, true);
 
   // Mount into actual Node.js staging HTTP server.
+  const ownerSessions = createOwnerSessions('owner-secret');
   const server = createKantoraHttpServer({
     ingestionStore,
     trustedSources,
@@ -192,7 +194,8 @@ test('staging HTTP server exposes /research/offers, /research/signals with Idemp
       x402Service,
       keyRing,
       liveSourcesOnly: true,
-      resolveAuthContext: createOwnerAuthResolver('owner-secret'),
+      ownerSessions,
+      resolveAuthContext: ownerSessions.resolve,
     }),
   });
   server.listen(0, '127.0.0.1');
@@ -315,6 +318,7 @@ test('parseSupportedPoolsJson validates configured Hedera SaucerSwap pools', () 
 test('unconfigured Research x402 and key ring routes return explicit HTTP 503 unavailable responses', async (t) => {
   const trustedSources = new InMemoryTrustedSourceStore();
   const ingestionStore = new InMemoryDurableIngestionStore();
+  const ownerSessions = createOwnerSessions('owner-secret');
   const server = createKantoraHttpServer({
     stagingUrl: 'https://kantora.ikodo.dev',
     ingestionStore,
@@ -323,7 +327,8 @@ test('unconfigured Research x402 and key ring routes return explicit HTTP 503 un
       ingestionStore,
       trustedSources,
       liveSourcesOnly: true,
-      resolveAuthContext: createOwnerAuthResolver('owner-secret'),
+      ownerSessions,
+      resolveAuthContext: ownerSessions.resolve,
     }),
   });
   server.listen(0, '127.0.0.1');
@@ -361,6 +366,7 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
   const ingestionStore = new InMemoryDurableIngestionStore();
   const policyByAuthor = new Map();
 
+  const ownerSessions = createOwnerSessions('owner-secret');
   const server = createKantoraHttpServer({
     stagingUrl: 'https://kantora.ikodo.dev',
     pool: {
@@ -400,7 +406,8 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
       ingestionStore,
       trustedSources,
       liveSourcesOnly: true,
-      resolveAuthContext: createOwnerAuthResolver('owner-secret'),
+      ownerSessions,
+      resolveAuthContext: ownerSessions.resolve,
       resolveXHandle: async (handle) => {
         if (handle === 'missing_handle') {
           throw new Error('X handle "@missing_handle" could not be resolved');
@@ -440,12 +447,14 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
   });
   assert.equal(unauthCreate.status, 403);
 
+  const ownerHeaders = await signInAdmin(base, 'owner-secret');
+
   // Authenticated handle-only POST /sources/x resolves ID & displayName automatically.
   const createdRes = await globalThis.fetch(`${base}/sources/x`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: 'Bearer owner-secret',
+      ...ownerHeaders,
     },
     body: JSON.stringify({ handle: '@elonmusk' }),
   });
@@ -456,7 +465,8 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
   assert.equal(createdJson.source.displayName, 'Elon Musk');
 
   // GET /sources/x/:authorId/purchase-policy returns default observation state before policy is set.
-  const defaultPolicyRes = await globalThis.fetch(`${base}/sources/x/44196397/purchase-policy`);
+  assert.equal((await globalThis.fetch(`${base}/sources/x/44196397/purchase-policy`)).status, 403);
+  const defaultPolicyRes = await globalThis.fetch(`${base}/sources/x/44196397/purchase-policy`, {headers: ownerHeaders});
   assert.equal(defaultPolicyRes.status, 200);
   const defaultPolicyJson = await defaultPolicyRes.json();
   assert.equal(defaultPolicyJson.policy.enabled, false);
@@ -467,20 +477,20 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: 'Bearer owner-secret',
+      ...ownerHeaders,
     },
     body: JSON.stringify({ enabled: true, purchaseCount: 1 }),
   });
   assert.equal(putPolicyRes.status, 200);
 
-  const getPolicyRes = await globalThis.fetch(`${base}/sources/x/44196397/purchase-policy`);
+  const getPolicyRes = await globalThis.fetch(`${base}/sources/x/44196397/purchase-policy`, {headers: ownerHeaders});
   assert.equal(getPolicyRes.status, 200);
   const getPolicyJson = await getPolicyRes.json();
   assert.equal(getPolicyJson.policy.enabled, true);
   assert.equal(getPolicyJson.policy.version, 1);
 
   // Unknown X source purchase-policy returns 404.
-  assert.equal((await globalThis.fetch(`${base}/sources/x/999999/purchase-policy`)).status, 404);
+  assert.equal((await globalThis.fetch(`${base}/sources/x/999999/purchase-policy`, {headers: ownerHeaders})).status, 404);
 
   // PATCH /sources/:id pauses and resumes the source.
   const encodedId = encodeURIComponent(createdJson.source.id);
@@ -498,7 +508,7 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
     method: 'PATCH',
     headers: {
       'content-type': 'application/json',
-      authorization: 'Bearer owner-secret',
+      ...ownerHeaders,
     },
     body: JSON.stringify({ enabled: false }),
   });
@@ -509,7 +519,7 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
     method: 'PATCH',
     headers: {
       'content-type': 'application/json',
-      authorization: 'Bearer owner-secret',
+      ...ownerHeaders,
     },
     body: JSON.stringify({ enabled: true }),
   });
@@ -523,7 +533,7 @@ test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /so
   );
   const deleteRes = await globalThis.fetch(`${base}/sources/${encodedId}`, {
     method: 'DELETE',
-    headers: { authorization: 'Bearer owner-secret' },
+    headers: { ...ownerHeaders },
   });
   assert.equal(deleteRes.status, 200);
   assert.deepEqual(await deleteRes.json(), { deleted: true, sourceId: createdJson.source.id });

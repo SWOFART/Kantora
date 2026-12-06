@@ -2,11 +2,13 @@ import { env, exit, stderr, stdout } from 'node:process';
 
 import { buyResearchSignalWithX402 } from '../apps/server/src/research/x402-buyer-client.mts';
 
-const apiBaseUrl = env.KANTORA_API_URL ?? 'https://kantora.ikodo.dev';
+const apiBaseUrl = env.KANTORA_API_URL ?? 'https://kantora.kapustazh.dev';
 const offerId = env.OFFER_ID;
 const buyerAccountId = env.HEDERA_BUYER_ACCOUNT_ID;
 const buyerPrivateKey = env.HEDERA_BUYER_PRIVATE_KEY;
 const idempotencyKey = env.IDEMPOTENCY_KEY;
+const maxPriceBaseUnits = env.X402_MAX_PRICE_BASE_UNITS;
+const expectedRecipient = env.X402_EXPECTED_RECIPIENT;
 
 if (!offerId || !buyerAccountId || !buyerPrivateKey) {
   stderr.write(
@@ -17,8 +19,10 @@ if (!offerId || !buyerAccountId || !buyerPrivateKey) {
       '  HEDERA_BUYER_ACCOUNT_ID=0.0.<account>',
       '  HEDERA_BUYER_PRIVATE_KEY=<ecdsa-hex-or-der-key>',
       'Optional:',
-      '  KANTORA_API_URL=https://kantora.ikodo.dev',
+      '  KANTORA_API_URL=https://kantora.kapustazh.dev',
       '  IDEMPOTENCY_KEY=<key>',
+      '  X402_MAX_PRICE_BASE_UNITS=<integer>',
+      '  X402_EXPECTED_RECIPIENT=<account-id>',
       '',
     ].join('\n'),
   );
@@ -32,6 +36,8 @@ try {
     buyerAccountId,
     buyerPrivateKey,
     ...(idempotencyKey ? { idempotencyKey } : {}),
+    ...(maxPriceBaseUnits ? { maxPriceBaseUnits } : {}),
+    ...(expectedRecipient ? { expectedRecipient } : {}),
   });
 
   const txId = result.paymentResponse?.transaction ?? result.purchase.receipt.txId;
@@ -49,6 +55,9 @@ try {
         outcome: result.purchase.signal.payload.outcome,
         replayed: result.purchase.replayed,
         signatureValid: result.signalVerification.valid,
+        signal: result.purchase.signal,
+        receipt: result.purchase.receipt,
+        verificationKey: result.purchase.verificationKey,
       },
       null,
       2,

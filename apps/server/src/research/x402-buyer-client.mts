@@ -26,6 +26,8 @@ export interface X402BuySignalOptions {
   buyerAccountId: string;
   buyerPrivateKey: string | PrivateKey;
   idempotencyKey?: string;
+  maxPriceBaseUnits?: string;
+  expectedRecipient?: string;
   publicationPermission?: boolean;
   fetchImpl?: typeof fetch;
   now?: string | Date;
@@ -98,6 +100,16 @@ export async function buyResearchSignalWithX402(
   );
   if (hederaRequirement === undefined) {
     throw new Error('PAYMENT-REQUIRED challenge did not advertise a Hedera exact payment option');
+  }
+
+  if (options.maxPriceBaseUnits !== undefined) {
+    if (!/^\d+$/.test(options.maxPriceBaseUnits) || !/^\d+$/.test(hederaRequirement.amount)
+      || BigInt(hederaRequirement.amount) > BigInt(options.maxPriceBaseUnits)) {
+      throw new Error('x402 payment amount exceeds the approved price or uses invalid base units');
+    }
+  }
+  if (options.expectedRecipient !== undefined && hederaRequirement.payTo !== options.expectedRecipient) {
+    throw new Error('x402 payment recipient differs from the approved account');
   }
 
   // 2. Sign a partially-signed Hedera TransferTransaction using @x402/hedera (fee-payer co-signs at Blocky402).

@@ -59,7 +59,7 @@ export interface CoinDeskRssConditionalResult {
   lastModified?: string;
 }
 
-class RssRateLimitError extends Error {
+export class RssRateLimitError extends Error {
   readonly retryAfterMs: number;
 
   constructor(message: string, retryAfterMs: number) {

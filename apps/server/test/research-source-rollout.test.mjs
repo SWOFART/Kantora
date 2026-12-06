@@ -1,10 +1,11 @@
+import { signInAdmin } from './owner-session-fixture.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import { URL } from 'node:url';
 
 import { createKantoraHttpServer } from '../src/http.mts';
-import { createOwnerAuthResolver } from '../src/http/owner-auth.mts';
+import { createOwnerSessions } from '../src/http/owner-auth.mts';
 import { createResearchHttpHandler } from '../src/http/research-routes.mts';
 import {
   DEFAULT_ETHEREUM_KNOWN_ASSETS,
@@ -42,7 +43,7 @@ import {
 } from '../../../packages/contracts/src/signed-signals.mts';
 
 const OWNER_AUTH = { role: 'owner', actorId: 'owner-1' };
-const OWNER_TOKEN = 'test-rollout-owner-token';
+const ADMIN_PASSWORD = 'test-rollout-admin-password';
 const WALLET_EVM = '0x1111111111111111111111111111111111111111';
 const EXCHANGE_EVM = '0x2222222222222222222222222222222222222222';
 const POOL_EVM = DEFAULT_ETHEREUM_MAINNET_POOLS[0].poolAddress;
@@ -582,6 +583,7 @@ test('manual import HTTP auth, unverified note preservation, correlated HTTP /ev
     completedAt: '2026-12-05T10:04:00Z',
   });
 
+  const ownerSessions = createOwnerSessions(ADMIN_PASSWORD);
   const server = createKantoraHttpServer({
     ingestionStore,
     trustedSources,
@@ -589,7 +591,8 @@ test('manual import HTTP auth, unverified note preservation, correlated HTTP /ev
       ingestionStore,
       trustedSources,
       liveSourcesOnly: true,
-      resolveAuthContext: createOwnerAuthResolver(OWNER_TOKEN),
+      ownerSessions,
+      resolveAuthContext: ownerSessions.resolve,
       importManualRecord: (body, auth) =>
         handleManualImport(body, auth, {
           trustedSources,
@@ -611,12 +614,14 @@ test('manual import HTTP auth, unverified note preservation, correlated HTTP /ev
   });
   assert.equal(unauthRes.status, 403);
 
+  const ownerHeaders = await signInAdmin(baseUrl, ADMIN_PASSWORD);
+
   // Authenticated manual unverified note stays unsupported_claim and never corrupts health.
   const manualRes = await globalThis.fetch(`${baseUrl}/sources/import`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: `Bearer ${OWNER_TOKEN}`,
+      ...ownerHeaders,
     },
     body: JSON.stringify({
       kind: 'unverified_text',

@@ -1,3 +1,4 @@
+import { signInAdmin } from './owner-session-fixture.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
@@ -9,7 +10,7 @@ import {
   fixtureXProfileSource,
 } from '../../../packages/contracts/fixtures/events.mts';
 import { createKantoraHttpServer } from '../src/http.mts';
-import { createOwnerAuthResolver } from '../src/http/owner-auth.mts';
+import { createOwnerSessions } from '../src/http/owner-auth.mts';
 import { createResearchHttpHandler } from '../src/http/research-routes.mts';
 import { InMemoryDurableIngestionStore } from '../src/ingestion/event-store.mts';
 import { InMemoryTrustedSourceStore } from '../src/ingestion/trusted-sources.mts';
@@ -19,7 +20,7 @@ test('staging serves published events and redacted decisions and preserves event
   const ingestionStore = new InMemoryDurableIngestionStore();
   const trustedSources = new InMemoryTrustedSourceStore();
   await trustedSources.addWalletSource(fixtureWalletSource, { role: 'owner' });
-  const ownerToken = 'local-test-owner-auth';
+  const adminPassword = 'local-test-admin-password';
   const rows = new Map();
   const decisions = new PostgresTraderDecisionStore({
     async query(sql, params) {
@@ -27,33 +28,36 @@ test('staging serves published events and redacted decisions and preserves event
       return { rows: params ? [rows.get(params[0])].filter(Boolean) : [...rows.values()] };
     },
   });
+  const ownerSessions = createOwnerSessions(adminPassword);
   const server = createKantoraHttpServer({
     ingestionStore, decisions,
     sourceRoutes: createResearchHttpHandler({
-      ingestionStore, trustedSources, liveSourcesOnly: true, resolveAuthContext: createOwnerAuthResolver(ownerToken),
+      ingestionStore, trustedSources, liveSourcesOnly: true, ownerSessions, resolveAuthContext: ownerSessions.resolve,
     }),
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = `http://127.0.0.1:${String(server.address().port)}`;
+  const ownerHeaders = await signInAdmin(base, adminPassword);
   const read = (path) => globalThis.fetch(base + path);
-  const post = (path, body, token) => globalThis.fetch(base + path, {
+  const post = (path, body, authHeaders) => globalThis.fetch(base + path, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...authHeaders,
     },
     body: JSON.stringify(body),
   });
 
   assert.equal((await post('/sources/wallet', fixtureWalletSource)).status, 403);
-  assert.equal((await post('/sources/wallet', fixtureWalletSource, 'wrong-token')).status, 403);
-  assert.equal((await post('/sources/wallet', fixtureWalletSource, ownerToken)).status, 400);
+  assert.equal((await post('/sources/wallet', fixtureWalletSource, { authorization: 'Bearer local-test-admin-password' })).status, 403);
+  assert.equal((await post('/sources/wallet', fixtureWalletSource, {cookie: ownerHeaders.cookie})).status, 403);
+  assert.equal((await post('/sources/wallet', fixtureWalletSource, ownerHeaders)).status, 400);
   assert.deepEqual((await (await read('/sources')).json()).sources, []);
   assert.equal((await read('/sources?dataSource=fixture')).status, 400);
   assert.equal((await read('/sources/links?dataSource=fixture')).status, 400);
-  const wallet = await post('/sources/wallet', { ...fixtureWalletSource, dataSource: 'live' }, ownerToken);
+  const wallet = await post('/sources/wallet', { ...fixtureWalletSource, dataSource: 'live' }, ownerHeaders);
   assert.equal(wallet.status, 201);
   const walletSource = (await wallet.json()).source;
   const event = { ...fixtureConfirmedWalletSwap, id: 'public:wallet-event', dataSource: 'live', sourceId: walletSource.id };
@@ -93,7 +97,7 @@ test('staging serves published events and redacted decisions and preserves event
   assert.equal(JSON.stringify(published).includes('private-input'), false);
   assert.equal((await read('/decisions/%ZZ')).status, 400);
 
-  const x = await post('/sources/x', { ...fixtureXProfileSource, dataSource: 'live' }, ownerToken);
+  const x = await post('/sources/x', { ...fixtureXProfileSource, dataSource: 'live' }, ownerHeaders);
   assert.equal(x.status, 201);
   const xSource = (await x.json()).source;
   const link = {
@@ -102,8 +106,12 @@ test('staging serves published events and redacted decisions and preserves event
   assert.equal((await post('/sources/links', link)).status, 403);
   assert.equal((await post('/sources/links', {
     ...link, verificationStatus: 'cryptographically_verified',
-  }, ownerToken)).status, 400);
-  assert.equal((await post('/sources/links', link, ownerToken)).status, 201);
+  }, ownerHeaders)).status, 400);
+  assert.equal((await post('/sources/links', link, ownerHeaders)).status, 201);
   assert.deepEqual(await (await read(eventPath)).json(), before);
   assert.deepEqual((await (await read('/events')).json()).events, [before.event]);
+  assert.equal((await globalThis.fetch(base + '/api/owner/session', { headers: ownerHeaders })).status, 200);
+  assert.equal((await globalThis.fetch(base + '/api/owner/session', { method: 'DELETE', headers: ownerHeaders })).status, 204);
+  assert.equal((await globalThis.fetch(base + '/api/owner/session', { headers: ownerHeaders })).status, 403);
+
 });

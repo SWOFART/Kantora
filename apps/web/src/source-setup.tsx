@@ -14,7 +14,6 @@ export function SourceSetup({
   group,
   open,
   feedAdded,
-  ownerToken,
   xAutoResolve = false,
   onCancel,
   onAdded,
@@ -22,7 +21,6 @@ export function SourceSetup({
   group: SourceGroup
   open: boolean
   feedAdded: boolean
-  ownerToken?: string
   xAutoResolve?: boolean
   onCancel: () => void
   onAdded: () => void
@@ -47,11 +45,6 @@ export function SourceSetup({
       const field = fields.get(name)
       return typeof field === 'string' ? field.trim() : ''
     }
-    const token = ownerToken?.trim() || value('ownerToken')
-    if (!token || /\s/.test(token)) {
-      setError('Enter your owner token.')
-      return
-    }
     let body: Record<string, unknown>
     if (group === 'wallets') {
       body = { network: value('network'), address: value('address') }
@@ -73,12 +66,12 @@ export function SourceSetup({
     try {
       const response = await fetch('/api/sources/' + config.endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        headers: { 'Content-Type': 'application/json', 'X-Kantora-Admin': '1' },
         redirect: 'error',
         body: JSON.stringify(body),
       })
       if (response.status === 401 || response.status === 403) {
-        setError('Owner access required. Check your token and try again.')
+        setError('Your admin session ended. Sign in again.')
         return
       }
       if (!response.ok) {
@@ -195,12 +188,6 @@ export function SourceSetup({
               </>
             )}
           </>
-        )}
-        {!ownerToken && (
-          <label>
-            Owner token
-            <input name="ownerToken" type="password" autoComplete="off" required />
-          </label>
         )}
         {pending && <WaitProgress label="Adding source…" />}
         {error && (

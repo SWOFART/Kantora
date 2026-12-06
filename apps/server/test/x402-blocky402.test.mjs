@@ -1,3 +1,4 @@
+import { signInAdmin } from './owner-session-fixture.mjs';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { once } from 'node:events';
@@ -11,7 +12,7 @@ import {
 import { ExactHederaScheme, PrivateKey, createClientHederaSigner } from '@x402/hedera';
 import { fixtureVerifiedAnnouncement } from '../../../packages/contracts/fixtures/events.mts';
 import { createKantoraHttpServer } from '../src/http.mts';
-import { createOwnerAuthResolver } from '../src/http/owner-auth.mts';
+import { createOwnerSessions } from '../src/http/owner-auth.mts';
 import { createResearchHttpHandler } from '../src/http/research-routes.mts';
 import { InMemoryDurableIngestionStore } from '../src/ingestion/event-store.mts';
 import { InMemoryTrustedSourceStore } from '../src/ingestion/trusted-sources.mts';
@@ -168,6 +169,7 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
 
   const trustedSources = new InMemoryTrustedSourceStore();
   const ingestionStore = new InMemoryDurableIngestionStore();
+  const ownerSessions = createOwnerSessions('owner-secret');
   const server = createKantoraHttpServer({
     stagingUrl: 'https://kantora.ikodo.dev',
     trustedSources,
@@ -179,7 +181,8 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
       keyRing,
       liveSourcesOnly: true,
       protectedBuyers: [traderId, traderAlias],
-      resolveAuthContext: createOwnerAuthResolver('owner-secret'),
+      ownerSessions,
+      resolveAuthContext: ownerSessions.resolve,
     }),
   });
   server.listen(0, '127.0.0.1');
@@ -196,8 +199,10 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
   assert.equal(probe.status, 402);
   const paymentRequiredHeader = probe.headers.get('payment-required');
   assert.ok(paymentRequiredHeader);
+  assert.equal(probe.headers.get('x-payment-recipient'), null);
   const decodedRequired = decodePaymentRequiredHeader(paymentRequiredHeader);
   assert.equal(decodedRequired.x402Version, 2);
+  assert.equal(decodedRequired.accepts[0]?.payTo, offer.recipient);
   assert.equal(decodedRequired.resource.url, 'https://kantora.ikodo.dev/research/signals');
   assert.equal(decodedRequired.accepts[0]?.extra?.feePayer, DEFAULT_BLOCKY402_TESTNET_FEE_PAYER);
   assert.equal(decodedRequired.accepts[0]?.maxTimeoutSeconds, 120);
@@ -205,12 +210,20 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
 
   // 2. Real @x402/hedera client signs a TransferTransaction and completes the purchase.
   const buyerKey = PrivateKey.generateECDSA();
+  const buyerOptions = {
+    apiBaseUrl: baseUrl, offerId: offer.offerId, buyerAccountId: '0.0.900777', buyerPrivateKey: buyerKey,
+  };
+  await assert.rejects(buyResearchSignalWithX402({...buyerOptions, maxPriceBaseUnits: '49999'}), /approved price/);
+  await assert.rejects(buyResearchSignalWithX402({...buyerOptions, expectedRecipient: '0.0.900999'}), /approved account/);
+  assert.equal(settleCalls, 0);
   const purchaseResult = await buyResearchSignalWithX402({
     apiBaseUrl: baseUrl,
     offerId: offer.offerId,
     buyerAccountId: '0.0.900777',
     buyerPrivateKey: buyerKey,
     idempotencyKey: 'ext-buyer-idem-001',
+    maxPriceBaseUnits: offer.priceBaseUnits,
+    expectedRecipient: offer.recipient,
     now: '2026-12-02T10:05:00Z',
   });
 
@@ -307,7 +320,8 @@ test('end-to-end @x402/hedera client completes standard PAYMENT-REQUIRED -> PAYM
     }
 
     payer = traderId;
-    const allowed = await post({}, { 'payment-signature': signature, authorization: 'Bearer owner-secret' });
+    const ownerHeaders = await signInAdmin(baseUrl, 'owner-secret');
+    const allowed = await post({}, { 'payment-signature': signature, ...ownerHeaders });
     assert.equal(allowed.status, 200);
     assert.equal(settleCalls, 2);
     const unsignedReplay = await post({ buyer: traderId }, {});

@@ -14,6 +14,12 @@ Run these checks against the release candidate. Store the environment, commit, c
 | Operations | Restart worker and database client, interrupt one feed, restore a staging backup. | Cursors recover without duplicate events. Health reports the last successful cycle and stale source. Uncertain settlement stays pending. | A |
 | Public walkthrough | From a fresh client resolve the ENS name, request two public decisions and follow their links. | An outsider can explain why one executed and the other skipped, verify the signature, distinguish networks and inspect separate payment and swap receipts. | A + B + C |
 
+## Public Research and operator acceptance
+
+- An external buyer opens Research, reviews the price, recipient and source, then pays through x402 from a separate Hedera testnet account. Record the signed signal, verified signature and settlement receipt.
+- An operator signs in at `/admin`, reviews source settings and confirms the Trader is configured. Record an autonomous trade on ingested evidence and a justified skip. The Trader uses its own account and Treasury limits.
+- Open News and confirm publisher attribution, dates and links to the original articles. The public RSS reader displays editorial headlines separately from the durable Research events the Trader can evaluate.
+
 ## Research source rollout acceptance
 
 | Check | Action | Pass condition | Owner |

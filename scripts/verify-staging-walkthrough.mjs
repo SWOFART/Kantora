@@ -5,7 +5,7 @@ import { TRADER_API_VERSION } from '../packages/contracts/src/event-decision-rea
 
 const args = process.argv.slice(2);
 const requireResearchContract = args.includes('--require-research-contract');
-const [base = 'https://kantora.ikodo.dev', rootDomain = 'kantora.eth'] =
+const [base = 'https://kantora.kapustazh.dev', rootDomain = 'kantora.eth'] =
   args.filter((arg) => arg !== '--require-research-contract');
 const baseUrl = base.replace(/\/+$/, '');
 

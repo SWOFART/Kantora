@@ -1,3 +1,4 @@
+import { createNewsReader } from './ingestion/news-feed.mts';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadServerConfig } from './config.mts';
@@ -9,7 +10,7 @@ import {
   createSepoliaEnsReader,
   loadAgentIdentityDirectoryFromPath,
 } from './identity/agent-directory.mts';
-import { createOwnerAuthResolver } from './http/owner-auth.mts';
+import { createOwnerSessions } from './http/owner-auth.mts';
 import { createResearchHttpHandler } from './http/research-routes.mts';
 import {
   createEthereumMainnetClient,
@@ -300,6 +301,7 @@ async function start(): Promise<void> {
     }),
   });
 
+  const ownerSessions = createOwnerSessions(config.adminPassword);
   const server = createKantoraHttpServer({
     pool,
     worker,
@@ -313,13 +315,15 @@ async function start(): Promise<void> {
       getPublished: async (id) => await decisions.getPublished(id) ?? (await direct.published(id)).at(0),
       getEvidence: async (id) => await decisions.getEvidence(id) ?? await direct.evidence(id),
     },
+    readNews: createNewsReader(),
     sourceRoutes: createResearchHttpHandler({
       ingestionStore,
       trustedSources,
       ...(x402Service === undefined ? {} : { x402Service }),
       ...(keyRing === undefined ? {} : { keyRing }),
       liveSourcesOnly: true,
-      resolveAuthContext: createOwnerAuthResolver(config.ownerApiToken),
+      ownerSessions,
+      resolveAuthContext: ownerSessions.resolve,
       protectedBuyers: [config.hederaManifest.accounts.trader.accountId, config.hederaManifest.accounts.trader.evmAddress]
         .filter((entry) => entry !== null),
       putDirectPolicy: (author, input) => direct.putPolicy(author, input, new Date()),
