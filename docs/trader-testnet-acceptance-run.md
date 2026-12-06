@@ -23,15 +23,18 @@ At input `1000`, Sepolia block `0xbb5ca1` quoted `2444718` WHBAR base units and 
 2. Verify the limits recorded in staging PostgreSQL for `hedera-testnet` and payer `0.0.11750812`. The runtime uses `budgets` to initialize a new funding scope and loads an existing scope from the database. If staging limits differ, apply the agreed limits through the deployment operator while paused. Preserve existing balances, reservations and decision records.
 3. Use a fresh eligible WHBAR event with an offer for this run. Check its event and offer IDs, confirm the signer and route, and verify that the beneficiary, Treasury limits and router allowance match the staging manifest. Enable `research.publicationPermission` for this run only with permission to publish the Research evidence. A one-off Research budget limits paid purchases even if additional candidates arrive.
 
-For the agreed 2 test HBAR reward, staging can run `node scripts/serve-trader-testnet-benefit.mjs` and proxy its loopback `/trader/benefit` route over HTTPS. Set `KANTORA_TESTNET_BENEFIT_EVENT_ID` to the new event, `KANTORA_TESTNET_REWARD_EVIDENCE` to the approval or agreement reference, and share `KANTORA_BENEFIT_API_TOKEN` via staging secrets with the Trader. Point the config at that HTTPS route. The service uses the conditional reward as gross benefit and Kraken's bid for HBAR and ask for USDC to convert the input and Research costs. It includes both fee caps and does not assign market proceeds to the received testnet WHBAR.
+For the agreed 2 test HBAR reward, set `testnetReward.eventId` to the eligible Hedera wallet event and `testnetReward.commitment` to the public approval or agreement reference in `KANTORA_TRADER_CONFIG_JSON`. This mode evaluates and recovers only that paid decision and pauses new direct-X purchases while it is active. It uses Kraken's bid for HBAR and ask for USDC to convert the input and Research costs, includes both fee caps, and assigns zero market proceeds to the received testnet WHBAR.
 
-Once the benefit endpoint and persisted limits are in place, generate the config from the existing template. Put the generated file where `KANTORA_TRADER_CONFIG_PATH` can read it inside the staging container. Set `BENEFIT_URL` to the verified HTTPS endpoint. The script assumes publication permission has been granted for this test.
+Generate the configuration from the existing template after the Treasury limits and permission to publish the Research signal are confirmed. Railway accepts the generated JSON as `KANTORA_TRADER_CONFIG_JSON`. Set `SHORTFALL_BPS` to the approved guard for the run.
 
 ```sh
-: "${BENEFIT_URL:?Set the verified HTTPS benefit endpoint}"
-jq --arg url "$BENEFIT_URL" '
-  .benefitUrl = $url |
-  .maxReferenceShortfallBps = 2000 |
+: "${EVENT_ID:?Set the approved event ID}"
+: "${REWARD_EVIDENCE:?Set the public reward commitment reference}"
+: "${SHORTFALL_BPS:?Set the approved price guard}"
+jq --arg id "$EVENT_ID" --arg evidence "$REWARD_EVIDENCE" --argjson shortfall "$SHORTFALL_BPS" '
+  del(.benefitUrl) |
+  .testnetReward = {eventId: $id, commitment: $evidence} |
+  .maxReferenceShortfallBps = $shortfall |
   .research.budgetBaseUnits = "50000" |
   .research.publicationPermission = true |
   .budgets["0.0.429274"].actionLimitBaseUnits = "50000" |
