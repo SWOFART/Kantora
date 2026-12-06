@@ -51,6 +51,7 @@ export interface ServerConfig {
   hcs14SequenceNumber: string | null;
   research: ResearchRuntimeConfig;
   tradingConfigPath?: string;
+  tradingConfigJson?: string;
 }
 
 function readIntEnv(name: string, fallback: number, min: number, max: number): number {
@@ -133,6 +134,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
           .filter((item) => item.length > 0);
   const xMaxReadPostsPerDay = readIntEnv('X_MAX_READ_POSTS_PER_DAY', 500, 1, 1_000_000);
   const tradingPath = readOptionalEnv('KANTORA_TRADER_CONFIG_PATH');
+  const tradingConfigJson = readOptionalEnv('KANTORA_TRADER_CONFIG_JSON');
   const supportedPoolsRaw = readOptionalEnv('SUPPORTED_HEDERA_POOLS_JSON');
   const supportedHederaPools =
     supportedPoolsRaw === undefined ? [] : parseSupportedPoolsJson(supportedPoolsRaw);
@@ -264,6 +266,7 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     hcs14TopicId,
     hcs14SequenceNumber,
     tradingConfigPath: tradingPath === undefined ? undefined : resolve(repoRoot, tradingPath),
+    ...(tradingConfigJson === undefined ? {} : { tradingConfigJson }),
     research,
   };
 }
