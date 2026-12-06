@@ -9,8 +9,14 @@ import {
   SourceOwnerControls,
   type ManagedSource,
 } from './source-controls'
-import { Empty, Expandable, External, Fields } from './ui-primitives'
-import { groups, networkName, SystemStatusStrip, type AttributionLink, type Group, type Health, type SourceHealth } from './watch-data'
+import { Empty, Expandable, External, Fields, Tabs } from './ui-primitives'
+import { groupKeys, groups, networkName, SystemStatusStrip, type AttributionLink, type Group, type Health, type SourceHealth } from './watch-data'
+
+const sourceTabLabels: Record<Group, string> = {
+  wallets: 'Whale wallets',
+  x: 'X accounts',
+  news: 'Research feeds',
+}
 
 export function AdminSources({group}: {group: Group}) {
   const [adding, setAdding] = useState(false)
@@ -37,7 +43,18 @@ export function AdminSources({group}: {group: Group}) {
     const refresh = () => { setRevision(value => value + 1) }
     return <div className="stack">
       <SystemStatusStrip health={health.data}/>
-      {group === 'x' && research?.xTimelineConfigured === false && list.length > 0 && <Empty>X monitoring is off.</Empty>}
+      <Tabs
+        label="Source type"
+        variant="segmented"
+        items={groupKeys.map(key => ({
+          href: '#/sources/' + key,
+          label: sourceTabLabels[key],
+          active: key === group,
+        }))}
+      />
+      {group === 'x' && research?.xTimelineConfigured === false && list.length > 0 && (
+        <Empty>Background X API polling is off; manage X accounts, Direct-X policies, or import posts manually below.</Empty>
+      )}
       <section className="source-setup">
         <div className="source-setup-bar">
           <span className="source-icon"><Icon size={21} aria-hidden="true"/></span>
@@ -62,10 +79,6 @@ export function AdminSources({group}: {group: Group}) {
           </div>
         </div>
       </section>
-      {(group === 'wallets' || group === 'x') && (
-        <LinkAttributionPanel xSources={xSources} walletSources={walletSources} onLinked={refresh}/>
-      )}
-      {group !== 'news' && <ManualImportPanel xSources={xSources} onImported={refresh}/>}
       {list.map(source => {
           const state = details.data?.sources.find(item => item.sourceId === source.id)
           const relatedLinks = links.data?.links.filter(
@@ -79,10 +92,12 @@ export function AdminSources({group}: {group: Group}) {
           if (source.feedUrl) fields.push(['Feed', <External url={source.feedUrl}>Open feed</External>])
           if (source.enabled === false) {
             fields.push(['Monitoring', 'Paused'])
+          } else if (group === 'x' && research?.xTimelineConfigured === false) {
+            fields.push(['Monitoring', 'Manual / X polling off'])
           } else if (state) {
             fields.push(['Monitoring', state.freshness === 'fresh' ? 'Receiving updates' : state.freshness === 'stale' ? 'Updates delayed' : 'Waiting for updates'])
           } else if (details.data) {
-            fields.push(['Monitoring', group === 'x' && research?.xTimelineConfigured === false ? 'Off' : 'Waiting for first check'])
+            fields.push(['Monitoring', 'Waiting for first check'])
           }
           if (state?.searchWindowGap === true) {
             fields.push(['Recovery gap', 'Outage exceeded 7-day X Recent Search window'])
@@ -120,6 +135,8 @@ export function AdminSources({group}: {group: Group}) {
       {group === 'wallets' && list.length > 0 && poolCount !== undefined && <Expandable title="DEX swap verification">
         <Fields items={[[ 'Supported pools', poolCount ]]}/>
       </Expandable>}
+      <ManualImportPanel xSources={xSources} onImported={refresh}/>
+      <LinkAttributionPanel xSources={xSources} walletSources={walletSources} onLinked={refresh}/>
     </div>
   }}</State>
 }

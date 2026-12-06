@@ -5,13 +5,30 @@ import { AdminSources } from './admin-sources'
 import { State, useAPI } from './api'
 import { WaitProgress } from './progress'
 import { Empty, Fields, PrimaryNav, SkipLink } from './ui-primitives'
-import { groupKeys, networkName, SystemStatusStrip, type Health } from './watch-data'
+import {
+  assetMeta,
+  baseUnitsToDecimalInput,
+  decimalInputToBaseUnits,
+  formatBaseUnits,
+  networkName,
+  SystemStatusStrip,
+  type Group,
+  type Health,
+} from './watch-data'
 import './live.css'
 import './tune-preview.css'
 
 const sessionPath = '/api/owner/session'
-const sections = {trading: 'Trading', wallets: 'Wallets', x: 'X', news: 'Research feeds'}
-const getSection = (): keyof typeof sections => groupKeys.find(key => '#/' + key === window.location.hash) ?? 'trading'
+const sections = {trading: 'Trader & Limits', sources: 'Sources & Posts'} as const
+type AdminSection = keyof typeof sections
+
+function parseAdminRoute(): { section: AdminSection; sourceGroup: Group } {
+  const hash = window.location.hash
+  if (hash === '#/sources/x' || hash === '#/x') return { section: 'sources', sourceGroup: 'x' }
+  if (hash === '#/sources/news' || hash === '#/news') return { section: 'sources', sourceGroup: 'news' }
+  if (hash.startsWith('#/sources') || hash === '#/wallets') return { section: 'sources', sourceGroup: 'wallets' }
+  return { section: 'trading', sourceGroup: 'wallets' }
+}
 
 interface TreasuryBudgetSummary {
   asset: string
@@ -71,16 +88,24 @@ function BudgetLimitEditor({
   budget: TreasuryBudgetSummary
   onSaved: () => void
 }) {
+  const meta = assetMeta(budget.asset)
   const [editing, setEditing] = useState(false)
-  const [perAction, setPerAction] = useState(budget.perActionLimitBaseUnits)
-  const [daily, setDaily] = useState(budget.dailyLimitBaseUnits)
-  const [feeReserve, setFeeReserve] = useState(budget.feeReserveBaseUnits)
+  const [perAction, setPerAction] = useState(() => baseUnitsToDecimalInput(budget.perActionLimitBaseUnits, budget.asset))
+  const [daily, setDaily] = useState(() => baseUnitsToDecimalInput(budget.dailyLimitBaseUnits, budget.asset))
+  const [feeReserve, setFeeReserve] = useState(() => baseUnitsToDecimalInput(budget.feeReserveBaseUnits, budget.asset))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saving) return
+    const perActionBaseUnits = decimalInputToBaseUnits(perAction, budget.asset)
+    const dailyBaseUnits = decimalInputToBaseUnits(daily, budget.asset)
+    const feeReserveBaseUnits = decimalInputToBaseUnits(feeReserve, budget.asset)
+    if (perActionBaseUnits === null || dailyBaseUnits === null || feeReserveBaseUnits === null) {
+      setError(`Enter a valid ${meta.symbol} amount (up to ${String(meta.decimals)} decimal places).`)
+      return
+    }
     setSaving(true)
     setError('')
     try {
@@ -92,9 +117,9 @@ function BudgetLimitEditor({
           network,
           payer,
           asset: budget.asset,
-          perActionLimitBaseUnits: perAction.trim(),
-          dailyLimitBaseUnits: daily.trim(),
-          feeReserveBaseUnits: feeReserve.trim(),
+          perActionLimitBaseUnits: perActionBaseUnits,
+          dailyLimitBaseUnits: dailyBaseUnits,
+          feeReserveBaseUnits,
         }),
       })
       const body: unknown = await response.json().catch(() => null)
@@ -113,37 +138,37 @@ function BudgetLimitEditor({
 
   return <div className="admin-budget-card">
     <Fields items={[
-      ['Asset', budget.asset],
-      ['Confirmed balance', `${budget.confirmedBalanceBaseUnits} base units`],
-      ['Spent today / Reserved', `${budget.spentTodayBaseUnits} / ${budget.reservedBaseUnits} base units`],
-      ['Per-action limit', `${budget.perActionLimitBaseUnits} base units`],
-      ['Daily limit', `${budget.dailyLimitBaseUnits} base units`],
-      ['Fee reserve', `${budget.feeReserveBaseUnits} base units`],
+      ['Asset', meta.symbol !== budget.asset ? `${meta.symbol} (${budget.asset})` : meta.symbol],
+      ['Confirmed balance', formatBaseUnits(budget.confirmedBalanceBaseUnits, budget.asset)],
+      ['Spent today / Reserved', `${formatBaseUnits(budget.spentTodayBaseUnits, budget.asset)} / ${formatBaseUnits(budget.reservedBaseUnits, budget.asset)}`],
+      ['Per-action limit', formatBaseUnits(budget.perActionLimitBaseUnits, budget.asset)],
+      ['Daily limit', formatBaseUnits(budget.dailyLimitBaseUnits, budget.asset)],
+      ['Fee reserve', formatBaseUnits(budget.feeReserveBaseUnits, budget.asset)],
     ]}/>
     <div className="admin-budget-actions">
       <button type="button" className="plain-button" onClick={() => {
-        setPerAction(budget.perActionLimitBaseUnits)
-        setDaily(budget.dailyLimitBaseUnits)
-        setFeeReserve(budget.feeReserveBaseUnits)
+        setPerAction(baseUnitsToDecimalInput(budget.perActionLimitBaseUnits, budget.asset))
+        setDaily(baseUnitsToDecimalInput(budget.dailyLimitBaseUnits, budget.asset))
+        setFeeReserve(baseUnitsToDecimalInput(budget.feeReserveBaseUnits, budget.asset))
         setError('')
         setEditing(prev => !prev)
-      }}>{editing ? 'Cancel' : `Edit ${budget.asset} limits`}</button>
+      }}>{editing ? 'Cancel' : `Edit ${meta.symbol} limits`}</button>
     </div>
     {editing && <div className="setup-panel">
       <form className="setup-form" onSubmit={event => { void save(event) }}>
         <div className="inline-row">
           <label>
-            Per-action limit (base units)
-            <input value={perAction} onChange={e => { setPerAction(e.target.value) }} pattern="\d+" required/>
+            Per-action limit ({meta.symbol})
+            <input value={perAction} onChange={e => { setPerAction(e.target.value) }} pattern="\d+(?:\.\d+)?" required/>
           </label>
           <label>
-            Daily limit (base units)
-            <input value={daily} onChange={e => { setDaily(e.target.value) }} pattern="\d+" required/>
+            Daily limit ({meta.symbol})
+            <input value={daily} onChange={e => { setDaily(e.target.value) }} pattern="\d+(?:\.\d+)?" required/>
           </label>
         </div>
         <label>
-          Fee reserve (base units)
-          <input value={feeReserve} onChange={e => { setFeeReserve(e.target.value) }} pattern="\d+" required/>
+          Fee reserve ({meta.symbol})
+          <input value={feeReserve} onChange={e => { setFeeReserve(e.target.value) }} pattern="\d+(?:\.\d+)?" required/>
         </label>
         {error && <Empty error>{error}</Empty>}
         <div className="setup-actions">
@@ -275,7 +300,7 @@ function Trading() {
       )}
 
       <div className="offer-actions">
-        <a className="external workspace-link" href="/#/activity/trades">View trade outcomes<ArrowUpRight size={16} aria-hidden="true"/></a>
+        <a className="external workspace-link" href="/#/activity">View Trader decisions<ArrowUpRight size={16} aria-hidden="true"/></a>
         <a className="external workspace-link" href="/llms.txt">Agent API (/llms.txt)<ArrowUpRight size={16} aria-hidden="true"/></a>
       </div>
     </div>
@@ -283,14 +308,14 @@ function Trading() {
 }
 
 function Admin() {
-  const [section, setSection] = useState(getSection)
+  const [{ section, sourceGroup }, setAdminRoute] = useState(parseAdminRoute)
   const [session, setSession] = useState<'checking' | 'signed-out' | 'signed-in'>('checking')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const passwordInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    const sync = () => { setSection(getSection()) }
+    const sync = () => { setAdminRoute(parseAdminRoute()) }
     window.addEventListener('hashchange', sync)
     return () => { window.removeEventListener('hashchange', sync) }
   }, [])
@@ -374,14 +399,14 @@ function Admin() {
           </form>
         </section> : <>
           <div className="admin-toolbar">
-            <PrimaryNav label="Admin navigation" items={(Object.keys(sections) as (keyof typeof sections)[]).map(key => ({
+            <PrimaryNav label="Admin navigation" items={(Object.keys(sections) as AdminSection[]).map(key => ({
               href: '#/' + key, label: sections[key], active: key === section,
             }))}/>
             <button className="plain-button" type="button" disabled={pending} onClick={() => { void signOut() }}>Sign out</button>
           </div>
           {error && <Empty error>{error}</Empty>}
           <h1>{sections[section]}</h1>
-          {section === 'trading' ? <Trading/> : <AdminSources group={section} key={section}/>}
+          {section === 'trading' ? <Trading/> : <AdminSources group={sourceGroup} key={sourceGroup}/>}
         </>}
     </main>
   </>

@@ -847,3 +847,94 @@ test('createDurableIngestionRunner polls custom Web3/DAO official_feed Atom feed
   assert.equal(events[0]?.validationOutcome, 'verified_announcement');
   assert.equal(events[0]?.evidence.url, 'https://dao.example.test/proposals/42');
 });
+
+test('evaluateSourceFreshness keeps unpolled x_profile sources healthy when xPollingEnabled is false unless degraded', async () => {
+  const trustedSources = new InMemoryTrustedSourceStore();
+  const store = new InMemoryDurableIngestionStore();
+  const neverPolledX = await trustedSources.addXProfileSource(
+    {
+      dataSource: 'live',
+      xUserId: '295218901',
+      handle: 'VitalikButerin',
+      displayName: 'Vitalik Buterin',
+      now: '2026-12-05T09:00:00Z',
+    },
+    OWNER_AUTH,
+  );
+  const oldImportX = await trustedSources.addXProfileSource(
+    {
+      dataSource: 'live',
+      xUserId: '25073877',
+      handle: 'realDonaldTrump',
+      displayName: 'Donald J. Trump',
+      now: '2026-12-05T09:00:00Z',
+    },
+    OWNER_AUTH,
+  );
+  const degradedX = await trustedSources.addXProfileSource(
+    {
+      dataSource: 'live',
+      xUserId: '44196397',
+      handle: 'elonmusk',
+      displayName: 'Elon Musk',
+      now: '2026-12-05T09:00:00Z',
+    },
+    OWNER_AUTH,
+  );
+  const polledWallet = await trustedSources.addWalletSource(
+    {
+      dataSource: 'live',
+      network: 'ethereum-mainnet',
+      address: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+      label: 'Vitalik Wallet',
+      now: '2026-12-05T09:00:00Z',
+    },
+    OWNER_AUTH,
+  );
+
+  await store.persistEventsWithCursor({
+    sourceId: oldImportX.id,
+    cursor: null,
+    completedAt: '2026-12-05T09:00:00Z',
+    events: [],
+  });
+  await store.recordSourceFailure({
+    sourceId: degradedX.id,
+    failedAt: '2026-12-05T10:00:00Z',
+    errorMessage: 'manual X fetch error',
+  });
+
+  const registeredSources = await trustedSources.listSources('live');
+  const cursorStates = await store.listSourceHealth();
+  const nowMs = Date.parse('2026-12-16T00:00:00Z');
+  const startedAtMs = Date.parse('2026-12-05T09:00:00Z');
+
+  const unpolledResult = evaluateSourceFreshness({
+    registeredSources,
+    cursorStates,
+    staleThresholdMs: 180_000,
+    nowMs,
+    startedAtMs,
+    xPollingEnabled: false,
+  });
+  assert.equal(unpolledResult.sources.find((s) => s.sourceId === neverPolledX.id)?.status, 'healthy');
+  assert.equal(unpolledResult.sources.find((s) => s.sourceId === neverPolledX.id)?.searchWindowGap, undefined);
+  assert.equal(unpolledResult.sources.find((s) => s.sourceId === oldImportX.id)?.status, 'healthy');
+  assert.equal(unpolledResult.sources.find((s) => s.sourceId === oldImportX.id)?.searchWindowGap, undefined);
+  assert.equal(unpolledResult.sources.find((s) => s.sourceId === degradedX.id)?.status, 'degraded');
+  assert.equal(unpolledResult.sources.find((s) => s.sourceId === polledWallet.id)?.status, 'stale');
+  assert.equal(unpolledResult.summary.stale, 1);
+
+  const defaultResult = evaluateSourceFreshness({
+    registeredSources,
+    cursorStates,
+    staleThresholdMs: 180_000,
+    nowMs,
+    startedAtMs,
+  });
+  assert.equal(defaultResult.sources.find((s) => s.sourceId === neverPolledX.id)?.status, 'stale');
+  assert.equal(defaultResult.sources.find((s) => s.sourceId === oldImportX.id)?.status, 'stale');
+  assert.equal(defaultResult.sources.find((s) => s.sourceId === oldImportX.id)?.searchWindowGap, true);
+  assert.equal(defaultResult.summary.stale, 3);
+});
+
