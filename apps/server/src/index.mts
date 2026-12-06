@@ -287,6 +287,12 @@ async function start(): Promise<void> {
       protectedBuyers: [config.hederaManifest.accounts.trader.accountId, config.hederaManifest.accounts.trader.evmAddress]
         .filter((entry) => entry !== null),
       putDirectPolicy: (author, input) => direct.putPolicy(author, input, new Date()),
+      getDirectPolicy: (author) => direct.getPolicy(author),
+      ...(xClient === undefined
+        ? {}
+        : {
+            resolveXHandle: async (handle) => (await xClient.resolveHandleToUser(handle)).user,
+          }),
       ...(topUps === undefined ? {} : { createTopUp: (input: unknown) => topUps.schedule(input) }),
     }),
     sourceStaleThresholdMs: config.sourceStaleThresholdMs,

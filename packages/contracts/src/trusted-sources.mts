@@ -19,6 +19,7 @@ export interface XProfileSource {
   xUserId: string;
   handle: string;
   displayName?: string;
+  enabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -30,6 +31,7 @@ export interface WalletSource {
   network: string;
   address: string;
   label?: string;
+  enabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -41,6 +43,7 @@ export interface OfficialFeedSource {
   provider: 'coindesk_rss' | 'official_feed';
   feedUrl: string;
   label?: string;
+  enabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -88,6 +91,10 @@ export function parseTrustedSource(input: unknown): TrustedSource {
   const dataSource = readDataSource(source.dataSource, 'trustedSource.dataSource');
   const createdAt = readIsoUtcTimestamp(source.createdAt, 'trustedSource.createdAt');
   const updatedAt = readIsoUtcTimestamp(source.updatedAt, 'trustedSource.updatedAt');
+  if (source.enabled !== undefined && typeof source.enabled !== 'boolean') {
+    throw new TypeError('trustedSource.enabled must be a boolean');
+  }
+  const enabled = source.enabled;
 
   if (source.kind === 'x_profile') {
     const displayName = readOptionalNonEmptyString(source.displayName, 'trustedSource.displayName');
@@ -98,6 +105,7 @@ export function parseTrustedSource(input: unknown): TrustedSource {
       xUserId: readStableXUserId(source.xUserId, 'trustedSource.xUserId'),
       handle: normalizeXHandle(readNonEmptyString(source.handle, 'trustedSource.handle'), 'trustedSource.handle'),
       ...(displayName === undefined ? {} : { displayName }),
+      ...(enabled === undefined ? {} : { enabled }),
       createdAt,
       updatedAt,
     };
@@ -115,6 +123,7 @@ export function parseTrustedSource(input: unknown): TrustedSource {
       network: readNetworkId(source.network, 'trustedSource.network'),
       address,
       ...(label === undefined ? {} : { label }),
+      ...(enabled === undefined ? {} : { enabled }),
       createdAt,
       updatedAt,
     };
@@ -133,6 +142,7 @@ export function parseTrustedSource(input: unknown): TrustedSource {
       provider,
       feedUrl: readHttpUrl(source.feedUrl, 'trustedSource.feedUrl'),
       ...(label === undefined ? {} : { label }),
+      ...(enabled === undefined ? {} : { enabled }),
       createdAt,
       updatedAt,
     };

@@ -80,6 +80,13 @@ export interface TrustedSourceStore {
     auth: SourceAuthContext,
   ): Promise<SourceAttributionLink>;
   getSource(sourceId: string): Promise<TrustedSource | undefined>;
+  setSourceEnabled(
+    sourceId: string,
+    enabled: boolean,
+    auth: SourceAuthContext,
+    now?: string,
+  ): Promise<TrustedSource | undefined>;
+  deleteSource(sourceId: string, auth: SourceAuthContext): Promise<boolean>;
   listSources(dataSource?: RecordDataSource): Promise<readonly TrustedSource[]>;
   listAttributionLinks(dataSource?: RecordDataSource): Promise<readonly SourceAttributionLink[]>;
   getLinkedSourceIds(sourceId: string): Promise<readonly string[]>;
@@ -279,6 +286,57 @@ export class InMemoryTrustedSourceStore implements TrustedSourceStore {
 
   getSource(sourceId: string): Promise<TrustedSource | undefined> {
     return Promise.resolve(this.#sourcesById.get(sourceId));
+  }
+
+  setSourceEnabled(
+    sourceId: string,
+    enabled: boolean,
+    auth: SourceAuthContext,
+    now?: string,
+  ): Promise<TrustedSource | undefined> {
+    return asPromise(() => {
+      assertOwnerAuth(auth);
+      if (typeof enabled !== 'boolean') {
+        throw new TypeError('enabled must be a boolean');
+      }
+      const existing = this.#sourcesById.get(sourceId);
+      if (existing === undefined) {
+        return undefined;
+      }
+      const updated = parseTrustedSource({
+        ...existing,
+        enabled,
+        updatedAt: resolveNow(now),
+      });
+      this.#sourcesById.set(sourceId, updated);
+      return updated;
+    });
+  }
+
+  deleteSource(sourceId: string, auth: SourceAuthContext): Promise<boolean> {
+    return asPromise(() => {
+      assertOwnerAuth(auth);
+      if (!this.#sourcesById.has(sourceId)) {
+        return false;
+      }
+      this.#sourcesById.delete(sourceId);
+      for (const [identityKey, id] of this.#sourceIdByIdentity.entries()) {
+        if (id === sourceId) {
+          this.#sourceIdByIdentity.delete(identityKey);
+        }
+      }
+      for (const [linkId, link] of this.#linksById.entries()) {
+        if (link.xSourceId === sourceId || link.walletSourceId === sourceId) {
+          this.#linksById.delete(linkId);
+        }
+      }
+      for (const [pairKey, linkId] of this.#linkIdByPair.entries()) {
+        if (!this.#linksById.has(linkId)) {
+          this.#linkIdByPair.delete(pairKey);
+        }
+      }
+      return true;
+    });
   }
 
   listSources(dataSource?: RecordDataSource): Promise<readonly TrustedSource[]> {

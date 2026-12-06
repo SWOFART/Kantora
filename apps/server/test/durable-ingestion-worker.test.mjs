@@ -190,3 +190,47 @@ test('isolates a failing provider while other feeds persist events, and flags de
   assert.equal(cycleAfterRestart2.totalInserted, 0);
   assert.equal(cycleAfterRestart2.totalDuplicates, 2);
 });
+
+test('worker skips polling paused sources (enabled: false) and resumes when re-enabled', async () => {
+  const trustedSources = new InMemoryTrustedSourceStore();
+  const ingestionStore = new InMemoryDurableIngestionStore();
+  const owner = { role: 'owner', actorId: 'owner-1' };
+
+  const xSource = await trustedSources.addXProfileSource(
+    { dataSource: 'live', xUserId: '44196397', handle: 'elonmusk', now: '2026-12-05T10:00:00Z' },
+    owner,
+  );
+  await trustedSources.setSourceEnabled(xSource.id, false, owner, '2026-12-05T10:01:00Z');
+
+  let timelineCalls = 0;
+  const runner = createDurableIngestionRunner({
+    trustedSources,
+    ingestionStore,
+    fetchXTimeline: async () => {
+      timelineCalls += 1;
+      return {
+        posts: [
+          {
+            id: '2129364726010503999',
+            author_id: '44196397',
+            text: 'Paused test post',
+            created_at: '2026-12-05T10:02:00.000Z',
+          },
+        ],
+        newestId: '2129364726010503999',
+        rateLimit: { limit: 10000, remaining: 9999, resetAt: '2026-12-05T10:15:00.000Z' },
+      };
+    },
+    logger: () => {},
+  });
+
+  const pausedCycle = await runner.runCycle(new Date('2026-12-05T10:02:30.000Z'));
+  assert.equal(pausedCycle.totalSources, 0);
+  assert.equal(timelineCalls, 0);
+
+  await trustedSources.setSourceEnabled(xSource.id, true, owner, '2026-12-05T10:03:00Z');
+  const resumedCycle = await runner.runCycle(new Date('2026-12-05T10:03:30.000Z'));
+  assert.equal(resumedCycle.totalSources, 1);
+  assert.equal(resumedCycle.totalInserted, 1);
+  assert.equal(timelineCalls, 1);
+});

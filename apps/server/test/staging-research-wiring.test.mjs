@@ -355,3 +355,177 @@ test('unconfigured Research x402 and key ring routes return explicit HTTP 503 un
   assert.equal(keyDetailRes.status, 503);
   assert.equal((await keyDetailRes.json()).code, 'RESEARCH_KEYS_UNAVAILABLE');
 });
+
+test('staging HTTP server routes PATCH/DELETE /sources/:id, handle-only POST /sources/x, GET purchase-policy, and preserves GET /sources/health', async (t) => {
+  const trustedSources = new InMemoryTrustedSourceStore();
+  const ingestionStore = new InMemoryDurableIngestionStore();
+  const policyByAuthor = new Map();
+
+  const server = createKantoraHttpServer({
+    stagingUrl: 'https://kantora.ikodo.dev',
+    pool: {
+      query: (sql) =>
+        Promise.resolve({
+          rows: sql.includes('COUNT(*)') ? [{ count: '7' }] : [],
+        }),
+    },
+    worker: {
+      getSnapshot: () => ({
+        running: true,
+        paused: false,
+        pollIntervalMs: 60_000,
+        cycleCount: 1,
+        lastCycleStartedAt: '2026-12-05T10:00:00Z',
+        lastSuccessfulCycleAt: '2026-12-05T10:00:01Z',
+        lastError: null,
+        modules: {},
+      }),
+    },
+    manifest: {
+      network: 'testnet',
+      chainId: 296,
+      accountsProvisioned: true,
+      saucerSwap: {
+        poolVersion: 'v2',
+        routerId: '0.0.1414040',
+        routerAddress: '0x0000000000000000000000000000000000159398',
+        quoterId: '0.0.1390002',
+        quoterAddress: '0x00000000000000000000000000000000001535b2',
+      },
+      accounts: { research: { accountId: '0.0.11750813' } },
+    },
+    ingestionStore,
+    trustedSources,
+    sourceRoutes: createResearchHttpHandler({
+      ingestionStore,
+      trustedSources,
+      liveSourcesOnly: true,
+      resolveAuthContext: createOwnerAuthResolver('owner-secret'),
+      resolveXHandle: async (handle) => {
+        if (handle === 'missing_handle') {
+          throw new Error('X handle "@missing_handle" could not be resolved');
+        }
+        return { id: '44196397', username: 'elonmusk', name: 'Elon Musk' };
+      },
+      getDirectPolicy: async (author) => policyByAuthor.get(author),
+      putDirectPolicy: async (author, input) => {
+        const record = {
+          author_id: author,
+          version: 1,
+          enabled: Boolean(input?.enabled),
+          enabled_since: '2026-12-05T10:00:00Z',
+          controls: input ?? {},
+        };
+        policyByAuthor.set(author, record);
+        return record;
+      },
+    }),
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${String(server.address().port)}`;
+
+  // /sources/health remains handled by http.mts, not delegated as a source ID.
+  const healthRes = await globalThis.fetch(`${base}/sources/health`);
+  assert.equal(healthRes.status, 200);
+  const healthBody = await healthRes.json();
+  assert.ok(Array.isArray(healthBody.sources));
+
+  // Unauthenticated handle-only POST /sources/x is rejected.
+  const unauthCreate = await globalThis.fetch(`${base}/sources/x`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ handle: '@elonmusk' }),
+  });
+  assert.equal(unauthCreate.status, 403);
+
+  // Authenticated handle-only POST /sources/x resolves ID & displayName automatically.
+  const createdRes = await globalThis.fetch(`${base}/sources/x`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer owner-secret',
+    },
+    body: JSON.stringify({ handle: '@elonmusk' }),
+  });
+  assert.equal(createdRes.status, 201);
+  const createdJson = await createdRes.json();
+  assert.equal(createdJson.source.xUserId, '44196397');
+  assert.equal(createdJson.source.handle, 'elonmusk');
+  assert.equal(createdJson.source.displayName, 'Elon Musk');
+
+  // GET /sources/x/:authorId/purchase-policy returns default observation state before policy is set.
+  const defaultPolicyRes = await globalThis.fetch(`${base}/sources/x/44196397/purchase-policy`);
+  assert.equal(defaultPolicyRes.status, 200);
+  const defaultPolicyJson = await defaultPolicyRes.json();
+  assert.equal(defaultPolicyJson.policy.enabled, false);
+  assert.equal(defaultPolicyJson.policy.version, 0);
+
+  // POST then GET /sources/x/:authorId/purchase-policy returns stored policy.
+  const putPolicyRes = await globalThis.fetch(`${base}/sources/x/44196397/purchase-policy`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer owner-secret',
+    },
+    body: JSON.stringify({ enabled: true, purchaseCount: 1 }),
+  });
+  assert.equal(putPolicyRes.status, 200);
+
+  const getPolicyRes = await globalThis.fetch(`${base}/sources/x/44196397/purchase-policy`);
+  assert.equal(getPolicyRes.status, 200);
+  const getPolicyJson = await getPolicyRes.json();
+  assert.equal(getPolicyJson.policy.enabled, true);
+  assert.equal(getPolicyJson.policy.version, 1);
+
+  // Unknown X source purchase-policy returns 404.
+  assert.equal((await globalThis.fetch(`${base}/sources/x/999999/purchase-policy`)).status, 404);
+
+  // PATCH /sources/:id pauses and resumes the source.
+  const encodedId = encodeURIComponent(createdJson.source.id);
+  assert.equal(
+    (
+      await globalThis.fetch(`${base}/sources/${encodedId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: false }),
+      })
+    ).status,
+    403,
+  );
+  const pauseRes = await globalThis.fetch(`${base}/sources/${encodedId}`, {
+    method: 'PATCH',
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer owner-secret',
+    },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(pauseRes.status, 200);
+  assert.equal((await pauseRes.json()).source.enabled, false);
+
+  const resumeRes = await globalThis.fetch(`${base}/sources/${encodedId}`, {
+    method: 'PATCH',
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer owner-secret',
+    },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(resumeRes.status, 200);
+  assert.equal((await resumeRes.json()).source.enabled, true);
+
+  // DELETE /sources/:id removes the source after owner auth.
+  assert.equal(
+    (await globalThis.fetch(`${base}/sources/${encodedId}`, { method: 'DELETE' })).status,
+    403,
+  );
+  const deleteRes = await globalThis.fetch(`${base}/sources/${encodedId}`, {
+    method: 'DELETE',
+    headers: { authorization: 'Bearer owner-secret' },
+  });
+  assert.equal(deleteRes.status, 200);
+  assert.deepEqual(await deleteRes.json(), { deleted: true, sourceId: createdJson.source.id });
+  assert.equal((await (await globalThis.fetch(`${base}/sources`)).json()).sources.length, 0);
+});

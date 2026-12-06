@@ -9,6 +9,7 @@ import {
   parseX402PaymentProof,
   type ResearchSignalPurchaseRequest,
 } from '../../../../packages/contracts/src/research-x402.mts';
+import { normalizeXHandle } from '../../../../packages/contracts/src/trusted-sources.mts';
 import type { DurableIngestionStore } from '../ingestion/event-store.mts';
 import {
   SourceAuthorizationError,
@@ -27,6 +28,8 @@ export interface ResearchHttpDependencies {
   liveSourcesOnly?: boolean;
   protectedBuyers?: readonly string[];
   putDirectPolicy?: (author: string, policy: unknown) => Promise<unknown>;
+  getDirectPolicy?: (author: string) => Promise<unknown>;
+  resolveXHandle?: (handle: string) => Promise<{ id: string; username: string; name?: string }>;
   createTopUp?: (body: unknown) => Promise<unknown>;
   resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
 }
@@ -95,6 +98,28 @@ export function createResearchHttpHandler(
 
     try {
       const purchasePolicy = /^\/sources\/x\/([1-9]\d{0,24})\/purchase-policy$/.exec(pathname);
+      if (method === 'GET' && purchasePolicy !== null && deps.getDirectPolicy !== undefined) {
+        const authorId = purchasePolicy[1];
+        const liveSource = await deps.trustedSources.getSource(`src:x:live:${authorId}`);
+        const source =
+          liveSource ??
+          (deps.liveSourcesOnly === true
+            ? undefined
+            : await deps.trustedSources.getSource(`src:x:fixture:${authorId}`));
+        if (source === undefined) {
+          return jsonResponse(404, { code: 'X_SOURCE_NOT_FOUND' });
+        }
+        const policy = await deps.getDirectPolicy(authorId);
+        return jsonResponse(200, {
+          policy: policy ?? {
+            author_id: authorId,
+            version: 0,
+            enabled: false,
+            enabled_since: null,
+            controls: {},
+          },
+        });
+      }
       if (method === 'POST' && purchasePolicy !== null && deps.putDirectPolicy !== undefined) {
         await requireOwner(request);
         const policy = await deps.putDirectPolicy(purchasePolicy[1], await parseJsonBody(request));
@@ -126,12 +151,44 @@ export function createResearchHttpHandler(
       if (method === 'POST' && pathname === '/sources/x') {
         const auth = await requireOwner(request);
         const body = await parseJsonBody(request);
+        const rawHandle = readNonEmptyString(body.handle, 'body.handle');
+        let resolvedHandle = normalizeXHandle(rawHandle, 'body.handle');
+        let xUserId =
+          typeof body.xUserId === 'string' && body.xUserId.trim().length > 0
+            ? body.xUserId.trim()
+            : undefined;
+        let displayName =
+          typeof body.displayName === 'string' && body.displayName.trim().length > 0
+            ? body.displayName.trim()
+            : undefined;
+
+        if (xUserId === undefined) {
+          if (deps.resolveXHandle === undefined) {
+            throw new TypeError('body.xUserId is required when X handle resolution is unavailable');
+          }
+          try {
+            const resolved = await deps.resolveXHandle(resolvedHandle);
+            xUserId = resolved.id;
+            resolvedHandle = resolved.username;
+            displayName ??= resolved.name;
+          } catch (error) {
+            if (error instanceof TypeError) {
+              throw error;
+            }
+            const message = error instanceof Error ? error.message : 'Could not resolve X handle';
+            if (message.includes('could not be resolved')) {
+              return jsonResponse(404, { code: 'X_HANDLE_NOT_FOUND', message });
+            }
+            return jsonResponse(502, { code: 'X_HANDLE_RESOLUTION_FAILED', message });
+          }
+        }
+
         const created = await deps.trustedSources.addXProfileSource(
           {
             dataSource: sourceScope(body.dataSource) ?? 'live',
-            xUserId: readNonEmptyString(body.xUserId, 'body.xUserId'),
-            handle: readNonEmptyString(body.handle, 'body.handle'),
-            ...(typeof body.displayName === 'string' ? { displayName: body.displayName } : {}),
+            xUserId,
+            handle: resolvedHandle,
+            ...(displayName === undefined ? {} : { displayName }),
             ...(typeof body.now === 'string' ? { now: body.now } : {}),
           },
           auth,
@@ -195,6 +252,49 @@ export function createResearchHttpHandler(
           auth,
         );
         return jsonResponse(201, { link });
+      }
+
+      const sourceByIdMatch = /^\/sources\/(.+)$/.exec(pathname);
+      if (
+        sourceByIdMatch !== null &&
+        (method === 'PATCH' || method === 'DELETE') &&
+        !['links', 'health', 'x', 'wallet', 'feed'].includes(sourceByIdMatch[1]) &&
+        !sourceByIdMatch[1].startsWith('x/')
+      ) {
+        let sourceId: string;
+        try {
+          sourceId = decodeURIComponent(sourceByIdMatch[1]);
+        } catch {
+          return jsonResponse(400, { code: 'INVALID_REQUEST', message: 'Malformed source ID' });
+        }
+        const auth = await requireOwner(request);
+        if (method === 'PATCH') {
+          const body = await parseJsonBody(request);
+          if (typeof body.enabled !== 'boolean') {
+            throw new TypeError('body.enabled must be a boolean');
+          }
+          const updated = await deps.trustedSources.setSourceEnabled(
+            sourceId,
+            body.enabled,
+            auth,
+            typeof body.now === 'string' ? body.now : undefined,
+          );
+          if (updated === undefined) {
+            return jsonResponse(404, {
+              code: 'SOURCE_NOT_FOUND',
+              message: `Trusted source "${sourceId}" was not found`,
+            });
+          }
+          return jsonResponse(200, { source: updated });
+        }
+        const deleted = await deps.trustedSources.deleteSource(sourceId, auth);
+        if (!deleted) {
+          return jsonResponse(404, {
+            code: 'SOURCE_NOT_FOUND',
+            message: `Trusted source "${sourceId}" was not found`,
+          });
+        }
+        return jsonResponse(200, { deleted: true, sourceId });
       }
 
       // --- Public Research Offer & Verification Key Ring routes ---
