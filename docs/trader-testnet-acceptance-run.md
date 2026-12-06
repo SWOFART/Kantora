@@ -2,6 +2,20 @@
 
 Run one autonomous Research purchase and SaucerSwap swap on Hedera Testnet. Preserve the existing explained `SKIPPED` decision as separate evidence. Use the resulting transactions to demonstrate autonomous execution under the documented test conditions.
 
+## Public-domain preflight
+
+The 2026-12-06 read-only check on `kantora.kapustazh.dev` used the Trader from that deployment's manifest, `0.0.11754702`. That account held 24.06402098 test HBAR and 0.15 test USDC. The SaucerSwap router had an allowance of 10,000 USDC base units on that account. The separate staging run below records a different Trader. Verify the account on the target deployment before using its run configuration. [Deployment manifest](https://kantora.kapustazh.dev/manifest) · [Testnet account](https://hashscan.io/testnet/account/0.0.11754702)
+
+The public worker reported `tradingConfigured: false`, one candidate and an active ETH offer. The documented WHBAR route needs a fresh matching event and offer, a configured Trader signer and benefit endpoint, and the agreed Treasury limits. [Worker health](https://kantora.kapustazh.dev/health) · [Research offers](https://kantora.kapustazh.dev/research/offers)
+
+| USDC input in base units | Uniswap v4 WHBAR quote in base units | SaucerSwap v2 WHBAR quote in base units | Reference shortfall |
+| --- | --- | --- | --- |
+| 100 | 243033 | 192622 | 20.74% |
+| 500 | 1221910 | 970833 | 20.54% |
+| 1000 | 2444718 | 1941511 | 20.58% |
+
+The samples used Sepolia block `0xbb603a` and Hedera Testnet blocks `0x29f368c` and `0x29f368d`. All three exceeded the proposed 20% shortfall ceiling. Keep the agreed ceiling and obtain fresh quotes before another execution attempt.
+
 ## Proposed limits
 
 | Setting | Value |
