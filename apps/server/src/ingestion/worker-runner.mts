@@ -415,6 +415,7 @@ export function evaluateSourceFreshness(options: {
   staleThresholdMs: number;
   nowMs: number;
   startedAtMs: number;
+  xPollingEnabled?: boolean;
 }): IngestionHealthSummary {
   const registeredById = new Map<string, TrustedSource>(
     options.registeredSources.map((source) => [source.id, source]),
@@ -434,6 +435,7 @@ export function evaluateSourceFreshness(options: {
     if (reg?.enabled === false) {
       continue;
     }
+    const isUnpolledX = reg?.kind === 'x_profile' && options.xPollingEnabled === false;
     const cur = cursorById.get(sourceId);
     const lastSuccessAt = cur?.lastSuccessAt ?? null;
     const ageMs =
@@ -452,8 +454,9 @@ export function evaluateSourceFreshness(options: {
     if (cur?.status === 'degraded') {
       status = 'degraded';
     } else if (
-      freshness === 'stale' ||
-      (freshness === 'never_succeeded' && options.nowMs - options.startedAtMs > options.staleThresholdMs)
+      !isUnpolledX &&
+      (freshness === 'stale' ||
+        (freshness === 'never_succeeded' && options.nowMs - options.startedAtMs > options.staleThresholdMs))
     ) {
       status = 'stale';
     } else {
@@ -470,6 +473,7 @@ export function evaluateSourceFreshness(options: {
     }
 
     const searchWindowGap =
+      !isUnpolledX &&
       reg?.kind === 'x_profile' &&
       ((lastSuccessAt !== null && ageMs !== null && ageMs > X_RECENT_SEARCH_WINDOW_MS) ||
         Boolean(cur?.lastErrorMessage?.toLowerCase().includes('search window gap')));

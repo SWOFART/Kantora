@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, ArrowUpRight, Settings2 } from 'lucide-react'
+import { ArrowLeft, Settings2 } from 'lucide-react'
 import { State, useAPI } from './api'
 import { Empty, Expandable, External, Fields, PrimaryNav, SkipLink, Tabs, Timeline, TimelineItem } from './ui-primitives'
 import type { ManagedSource } from './source-controls'
@@ -150,7 +150,7 @@ function eventTitle(event: EventRead, source?: Source) {
   }
 }
 
-function Watch({group}: {group?: Group}) {
+function Watch({group}: {group: Group}) {
   const sources = useAPI<{sources: Source[]}>('/sources')
   const links = useAPI<{links: AttributionLink[]}>('/sources/links')
   const events = useAPI<{events: EventRead[]}>('/events')
@@ -161,91 +161,92 @@ function Watch({group}: {group?: Group}) {
     if (!found) return id
     return found.displayName ?? found.label ?? (found.handle ? '@' + found.handle : found.address ?? found.id)
   }
-  if (group) {
-    return <State result={sources}>{() => {
-      const list = getSources(group).filter(source => source.enabled !== false)
-      const allEvents = events.data?.events ?? []
-      return <div className="stack">
-        <SystemStatusStrip health={health.data}/>
-        {group === 'x' && health.data?.worker.modules?.research?.details?.xTimelineConfigured === false &&
-          <Empty>Live X timeline polling is off; manually imported X signals and source profiles are shown below.</Empty>}
-        {list.length === 0 && <Empty>{group === 'x' ? 'No X accounts are being watched.' : 'No wallets are being watched.'}</Empty>}
-        {list.map(source => {
-          const explorer = explorerAddressUrl(source.network, source.address)
-          const relatedLinks = (links.data?.links ?? []).filter(
-            link => link.xSourceId === source.id || link.walletSourceId === source.id,
-          )
-          const sourceEvents = allEvents
-            .filter(event => event.sourceId === source.id)
-            .sort((a, b) => (b.publishedAt ?? b.observedAt).localeCompare(a.publishedAt ?? a.observedAt))
-            .slice(0, 5)
-          const fields: [string, ReactNode][] = [
-            ...(source.handle ? [['Account', <External url={'https://x.com/' + encodeURIComponent(source.handle)}>{'@' + source.handle}</External>] as [string, ReactNode]] : []),
-            ...(source.network ? [['Blockchain', networkName(source.network)] as [string, ReactNode]] : []),
-            ...(source.address ? [['Address', explorer ? <External url={explorer}>{source.address}</External> : source.address] as [string, ReactNode]] : []),
-            ...relatedLinks.map((link, index): [string, ReactNode] => {
-              const peerId = link.xSourceId === source.id ? link.walletSourceId : link.xSourceId
-              return [
-                relatedLinks.length > 1 ? `Linked source ${String(index + 1)}` : 'Linked source',
-                `${sourceName(peerId)} · ${link.verificationStatus.replaceAll('_', ' ')}`,
-              ]
-            }),
-          ]
-          const title = source.displayName ?? source.label ?? (source.handle ? '@' + source.handle : source.address ?? source.id)
-          const summaryTitle = sourceEvents.length > 0 ? `${title} · ${String(sourceEvents.length)} recent` : title
-          return <Expandable key={source.id} title={summaryTitle}>
-            <Fields items={fields}/>
-            <section className="source-activity" aria-label="Recent source activity">
-              <h3>{group === 'x' ? 'Recent posts & signals' : 'Recent wallet activity'}</h3>
-              {sourceEvents.length > 0 ? <ul className="source-activity-list">
-                {sourceEvents.map(event => {
-                  const outcome = verificationLabel(event)
-                  return <li key={event.id} className="source-activity-item">
-                    <strong><a href={detailLink('events', event.id)}>{eventTitle(event, source)}</a></strong>
-                    <span className="source-activity-meta">
-                      {outcome && <span>{outcome}</span>}
-                      {event.asset && <span>{event.asset.symbol}</span>}
-                      <time dateTime={event.publishedAt ?? event.observedAt}>{date(event.publishedAt ?? event.observedAt)}</time>
-                      <External url={event.evidenceUrl}>Proof</External>
-                    </span>
-                  </li>
-                })}
-              </ul> : <p className="policy-muted">No recorded activity yet for this source.</p>}
-            </section>
-          </Expandable>
-        })}
-      </div>
-    }}</State>
-  }
-  const cards = groupKeys.map(key => {
-    const {title, caption, icon} = groups[key]
-    const count = getSources(key).filter(source => source.enabled !== false).length
-    return {
-      id: key,
-      title,
-      caption,
-      icon,
-      status: key === 'news' ? undefined : sources.data ? (count ? `${String(count)} monitored` : 'None monitored') : undefined,
-      href: key === 'news' ? '#/news' : '#/watch/' + key,
-    }
-  })
   if (referenceLayout) {
     const Layout = referenceLayout
+    const cards = groupKeys.map(key => {
+      const {title, caption, icon} = groups[key]
+      const count = getSources(key).filter(source => source.enabled !== false).length
+      return {
+        id: key,
+        title,
+        caption,
+        icon,
+        status: key === 'news' ? undefined : sources.data ? (count ? `${String(count)} monitored` : 'None monitored') : undefined,
+        href: '#/watch/' + key,
+      }
+    })
     return <Suspense fallback={<WaitProgress label="Loading layout…"/>}>
       <Layout activityHref="#/activity" sources={cards}/>
     </Suspense>
   }
   return <div className="stack">
     <SystemStatusStrip health={health.data}/>
-    <div className="watch-grid" aria-label="Signal sources">
-      {cards.map(({id, title, caption, icon: Icon, status, href}) => (
-        <a className="watch-card" key={id} href={href}>
-          <span className="source-icon"><Icon size={28} aria-hidden="true"/></span>
-          <span className="watch-card-copy"><strong>{title}</strong><small>{caption}</small></span>
-          <span className="watch-card-action">{status ?? 'Open'}<ArrowUpRight size={17} aria-hidden="true"/></span>
-        </a>
-      ))}
-    </div>
+    <Tabs
+      label="Source type"
+      variant="segmented"
+      items={groupKeys.map(key => ({
+        href: '#/watch/' + key,
+        label: groups[key].title,
+        active: key === group,
+      }))}
+    />
+    {group === 'news' ? (
+      <NewsView/>
+    ) : (
+      <State result={sources}>{() => {
+        const list = getSources(group).filter(source => source.enabled !== false)
+        const allEvents = events.data?.events ?? []
+        return <div className="stack">
+          {group === 'x' && health.data?.worker.modules?.research?.details?.xTimelineConfigured === false &&
+            <Empty>Background X polling is off; tracked profiles, wallet attributions, and manual X signals are shown below.</Empty>}
+          {list.length === 0 && <Empty>{group === 'x' ? 'No X accounts are being watched.' : 'No whale wallets are being watched.'}</Empty>}
+          {list.map(source => {
+            const explorer = explorerAddressUrl(source.network, source.address)
+            const relatedLinks = (links.data?.links ?? []).filter(
+              link => link.xSourceId === source.id || link.walletSourceId === source.id,
+            )
+            const sourceEvents = allEvents
+              .filter(event => event.sourceId === source.id)
+              .sort((a, b) => (b.publishedAt ?? b.observedAt).localeCompare(a.publishedAt ?? a.observedAt))
+              .slice(0, 5)
+            const fields: [string, ReactNode][] = [
+              ...(source.handle ? [['Account', <External url={'https://x.com/' + encodeURIComponent(source.handle)}>{'@' + source.handle}</External>] as [string, ReactNode]] : []),
+              ...(source.network ? [['Blockchain', networkName(source.network)] as [string, ReactNode]] : []),
+              ...(source.address ? [['Address', explorer ? <External url={explorer}>{source.address}</External> : source.address] as [string, ReactNode]] : []),
+              ...relatedLinks.map((link, index): [string, ReactNode] => {
+                const peerId = link.xSourceId === source.id ? link.walletSourceId : link.xSourceId
+                return [
+                  relatedLinks.length > 1 ? `Linked source ${String(index + 1)}` : 'Linked source',
+                  `${sourceName(peerId)} · ${link.verificationStatus.replaceAll('_', ' ')}`,
+                ]
+              }),
+            ]
+            const title = source.displayName ?? source.label ?? (source.handle ? '@' + source.handle : source.address ?? source.id)
+            const summaryTitle = sourceEvents.length > 0 ? `${title} · ${String(sourceEvents.length)} recent` : title
+            return <Expandable key={source.id} title={summaryTitle}>
+              <Fields items={fields}/>
+              <section className="source-activity" aria-label="Recent source activity">
+                <h3>{group === 'x' ? 'Recent posts & signals' : 'Recent wallet activity'}</h3>
+                {sourceEvents.length > 0 ? <ul className="source-activity-list">
+                  {sourceEvents.map(event => {
+                    const outcome = verificationLabel(event)
+                    return <li key={event.id} className="source-activity-item">
+                      <strong><a href={detailLink('events', event.id)}>{eventTitle(event, source)}</a></strong>
+                      <span className="source-activity-meta">
+                        {outcome && <span>{outcome}</span>}
+                        {event.asset && <span>{event.asset.symbol}</span>}
+                        <time dateTime={event.publishedAt ?? event.observedAt}>{date(event.publishedAt ?? event.observedAt)}</time>
+                        <External url={event.evidenceUrl}>Proof</External>
+                      </span>
+                    </li>
+                  })}
+                </ul> : <p className="policy-muted">No recorded activity yet for this source.</p>}
+              </section>
+            </Expandable>
+          })}
+        </div>
+      }}</State>
+    )}
   </div>
 }
 
@@ -270,7 +271,7 @@ function eventActivityHint(event?: EventRead): string | undefined {
   return parts.length > 0 ? parts.join(' · ') : undefined
 }
 
-const filters = {all: 'All', review: 'To review', trades: 'Trades'} as const
+const filters = {trades: 'Trader decisions', events: 'Raw events'} as const
 type Filter = keyof typeof filters
 function Activity({filter}: {filter: Filter}) {
   const events = useAPI<{events: EventRead[]}>('/events')
@@ -279,48 +280,64 @@ function Activity({filter}: {filter: Filter}) {
   const health = useAPI<Health>('/health')
   return <div className="stack">
     <SystemStatusStrip health={health.data}/>
-    <Tabs label="Activity filter" variant="segmented" items={(Object.keys(filters) as Filter[]).map(key => ({
-      href: key === 'all' ? '#/activity' : '#/activity/' + key, label: filters[key], active: key === filter,
+    <Tabs label="Trades filter" variant="segmented" items={(Object.keys(filters) as Filter[]).map(key => ({
+      href: key === 'trades' ? '#/activity' : '#/activity/' + key, label: filters[key], active: key === filter,
     }))}/>
     <State result={events}>{feed => <State result={decisions}>{published => {
       const sourceById = new Map(sources.data?.sources.map(source => [source.id, source]))
       const eventById = new Map(feed.events.map(event => [event.id, event]))
-      const withDecision = new Set(published.decisions.map(decision => decision.eventId))
-      const rows = [
-        ...published.decisions.map(decision => ({event: eventById.get(decision.eventId), decision, id: decision.id})),
-        ...feed.events.filter(event => !withDecision.has(event.id)).map(event => ({event, decision: undefined, id: event.id})),
-      ].filter(({decision}) => filter === 'all' || (filter === 'review'
-        ? decision?.status === 'CANDIDATE' || decision?.status === 'RESEARCH'
-        : decision?.status === 'CONFIRMED' || decision?.status === 'SKIPPED' || decision?.status === 'PENDING'))
+      const decisionByEventId = new Map(published.decisions.map(decision => [decision.eventId, decision]))
+      const rows = (filter === 'trades'
+        ? published.decisions.map(decision => ({
+            event: eventById.get(decision.eventId),
+            decision,
+            id: decision.id,
+            href: detailLink('decisions', decision.id),
+            status: statusText(decision),
+          }))
+        : feed.events.map(event => {
+            const decision = decisionByEventId.get(event.id)
+            return {
+              event,
+              decision,
+              id: event.id,
+              href: detailLink('events', event.id),
+              status: verificationLabel(event) ?? statusText(decision),
+            }
+          }))
         .sort((a, b) => (b.event?.observedAt ?? '').localeCompare(a.event?.observedAt ?? ''))
-      if (!rows.length) return <Empty>{filter === 'review' ? 'Nothing to review.' : filter === 'trades' ? 'No trade outcomes yet.' : 'No signals yet.'}</Empty>
+      if (!rows.length) return <Empty>{filter === 'trades' ? 'No Trader decisions yet.' : 'No raw events yet.'}</Empty>
       if (gridPreview) return <Suspense fallback={<WaitProgress label="Loading history…"/>}>
-        <GridHistory rows={rows.map(({event, decision, id}) => {
+        <GridHistory rows={rows.map(({event, decision, id, href, status}) => {
           const source = event ? sourceById.get(event.sourceId) : undefined
           const hint = eventActivityHint(event)
-          const baseDetail = decision?.reason ? labelReason(decision.reason.code) : source?.label
+          const baseDetail = filter === 'trades' && decision?.reason ? labelReason(decision.reason.code) : (source?.displayName ?? source?.label)
           const detail = [baseDetail, hint].filter(Boolean).join(' · ') || undefined
           return {
             id,
-            href: detailLink(decision ? 'decisions' : 'events', id),
+            href,
             title: event ? eventTitle(event, source) : 'Market signal',
             detail,
-            status: statusText(decision),
+            status,
             ...(event ? {time: 'Seen ' + date(event.observedAt), timestamp: event.observedAt} : {}),
           }
         })}/>
       </Suspense>
-      return <Timeline aria-label="Activity">
-        {rows.map(({event, decision, id}) => {
+      return <Timeline aria-label="Trades">
+        {rows.map(({event, decision, id, href, status}) => {
           const source = event ? sourceById.get(event.sourceId) : undefined
           const hint = eventActivityHint(event)
-          const baseDetail = decision?.reason ? labelReason(decision.reason.code) : source && event && eventTitle(event, source) !== source.label ? source.label : undefined
+          const baseDetail = filter === 'trades' && decision?.reason
+            ? labelReason(decision.reason.code)
+            : source && event && eventTitle(event, source) !== (source.displayName ?? source.label)
+              ? (source.displayName ?? source.label)
+              : undefined
           const copyDetail = [baseDetail, hint].filter(Boolean).join(' · ')
           return <TimelineItem key={id} tone={decision?.status.toLowerCase()}>
-            <a className="activity-row" href={detailLink(decision ? 'decisions' : 'events', id)}>
+            <a className="activity-row" href={href}>
               <div className="activity-copy"><strong>{event ? eventTitle(event, source) : 'Market signal'}</strong>
                 <small>{copyDetail || null}</small></div>
-              <div className="activity-status"><span>{statusText(decision)}</span>
+              <div className="activity-status"><span>{status}</span>
                 {event && <time dateTime={event.observedAt}>Seen {date(event.observedAt)}</time>}</div>
             </a>
           </TimelineItem>
@@ -346,7 +363,7 @@ function EventDetail({id}: {id: string}) {
         ...(verification ? [['Verification', verification] as [string, string]] : []),
         ...(intake ? [['Intake', intake] as [string, string]] : []),
         ...(event.asset ? [['Asset', event.asset.symbol] as [string, string]] : []),
-        ...(event.eligibleForDecision === false ? [['Review', 'Not eligible'] as [string, string]] : []),
+        ...(event.eligibleForDecision === false ? [['Trade eligibility', 'Excluded from autonomous trading'] as [string, string]] : []),
       ]}/>
       {event.linkedEvidence && event.linkedEvidence.length > 0 && (
         <section className="linked-evidence" aria-label="Linked evidence">
@@ -471,16 +488,19 @@ function App() {
   const isAgents = route === 'agents'
   const isResearch = route === 'research'
   const agentEnsName = isAgents && id ? safeDecode(id) : undefined
-  const isNews = route === 'news' || (route === 'watch' && id === 'news')
-  const group = route === 'watch' && !isNews ? groupKeys.find(key => key === id) : undefined
+  const isSources = !route || route === 'watch' || route === 'news'
+  const group: Group = route === 'news'
+    ? 'news'
+    : (route === 'watch' && id && groupKeys.includes(id as Group) ? (id as Group) : 'wallets')
   const detail = id && (route === 'events' || route === 'decisions')
-  const filter = route === 'activity' && (id === 'review' || id === 'trades') ? id : 'all'
+  const filter: Filter = route === 'activity' && id === 'events' ? 'events' : 'trades'
   const missingGridPage = gridPreview && Boolean(
     (route && !['watch', 'activity', 'events', 'decisions', 'agents', 'news', 'research', 'about'].includes(route))
-    || (route === 'watch' && id && !group && !isNews)
-    || (route === 'activity' && id && id !== filter),
+    || (route === 'watch' && id && !groupKeys.includes(id as Group))
+    || (route === 'news' && Boolean(id))
+    || (route === 'activity' && id && id !== 'trades' && id !== 'events'),
   )
-  const watchHome = !isActivity && !isAgents && !isNews && !isResearch && !isAbout && !group && !missingGridPage
+  const watchHome = isSources && !missingGridPage
   const shaderHome = shaderPreview && watchHome
   const labHome = componentLabPreview && watchHome
   const showAtmosphere = watchHome || isAbout
@@ -490,7 +510,15 @@ function App() {
     photoPreview && showAtmosphere && 'photo-home',
     tunedPreview && showAtmosphere && 'tuned-home',
   ].filter(Boolean).join(' ')
-  const title = detail ? (route === 'events' ? 'Signal' : 'Trade check') : isAgents ? 'Agents' : isActivity ? 'Activity' : isNews ? 'News' : isResearch ? 'Research signals' : group ? groups[group].title : 'What we watch'
+  const title = detail
+    ? (route === 'events' ? 'Signal' : 'Trade check')
+    : isAgents
+      ? 'Agents'
+      : isActivity
+        ? 'Trades'
+        : isResearch
+          ? 'Paid signals'
+          : 'Sources'
   return <>
     <SkipLink/>
     <header><div className="frame header public-header">
@@ -498,10 +526,9 @@ function App() {
         ? <Suspense fallback={<img src="/mark.svg" width="36" height="36" alt=""/>}><GridMark/></Suspense>
         : <img className="brand-mark" src="/mark.svg" width="34" height="34" alt=""/>}Kantora</a>
       <PrimaryNav items={[
-        {href: '#/research', label: 'Research', active: isResearch},
-        {href: '#/watch', label: 'Watch', active: !isActivity && !isAgents && !isNews && !isResearch && !isAbout},
-        {href: '#/news', label: 'News', active: isNews},
-        {href: '#/activity', label: 'Activity', active: isActivity},
+        {href: '#/research', label: 'Signals', active: isResearch},
+        {href: '#/activity', label: 'Trades', active: isActivity},
+        {href: '#/watch', label: 'Sources', active: isSources},
         {href: '#/agents', label: 'Agents', active: isAgents},
       ]}/>
       <a className="workspace-link" href="/admin"><Settings2 size={16} aria-hidden="true"/>Admin</a>
@@ -510,9 +537,9 @@ function App() {
       {photoPreview && showAtmosphere && <div className="photo-backdrop" aria-hidden="true">
         <img src="/kantora-watch-coast.webp" alt="" fetchPriority="high"/>
       </div>}
-      {(group || detail || (isAgents && agentEnsName)) && (
-        <a className="back" href={group ? '#/watch' : isAgents ? '#/agents' : '#/activity'}>
-          <ArrowLeft size={15}/>{group ? 'Watch' : isAgents ? 'Agents' : 'Activity'}
+      {(detail || (isAgents && agentEnsName)) && (
+        <a className="back" href={isAgents ? '#/agents' : route === 'events' ? '#/activity/events' : '#/activity'}>
+          <ArrowLeft size={15}/>{isAgents ? 'Agents' : 'Trades'}
         </a>
       )}
       {gridPreview && showAtmosphere && !tunedPreview && <Suspense fallback={null}><GridAtmosphere/></Suspense>}
@@ -522,13 +549,13 @@ function App() {
       <div className="content" key={route + '/' + (id ?? '')}>
         {labHome ? <Suspense fallback={<WaitProgress label="Loading lab…"/>}><ComponentLab/></Suspense>
           : shaderHome ? <Suspense fallback={<WaitProgress label="Loading backgrounds…"/>}>
-          <ShaderLab><h1>{title}</h1><Watch/></ShaderLab>
+          <ShaderLab><h1>{title}</h1><Watch group={group}/></ShaderLab>
         </Suspense>
           : missingGridPage ? <Suspense fallback={<WaitProgress label="Loading…"/>}><GridNotFound/></Suspense>
           : detail ? route === 'events' ? <EventDetail id={id}/> : <DecisionDetail id={id}/>
           : isAbout ? <AboutView/>
           : isAgents ? <AgentsView initialEnsName={agentEnsName}/>
-          : isActivity ? <Activity filter={filter}/> : isNews ? <NewsView/> : isResearch ? <ResearchView/> : <Watch group={group}/>}
+          : isActivity ? <Activity filter={filter}/> : isResearch ? <ResearchView/> : <Watch group={group}/>}
       </div>
     </main>
   </>

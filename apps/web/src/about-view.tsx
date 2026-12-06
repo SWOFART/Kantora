@@ -5,10 +5,10 @@ export function AboutView() {
     <h1 id="about-title"><span>Buy a signal.</span><span>Check the source.</span></h1>
     <p>Signed market research over x402. Autonomous execution gated by Treasury limits on Hedera &amp; Uniswap v4.</p>
     <div className="about-actions">
-      <a className="solid-button" href="#/research">Browse signals<ArrowRight size={17} aria-hidden="true"/></a>
-      <a className="about-trader" href="#/activity">See our Trader’s decisions</a>
-      <a className="about-trader" href="#/watch">Whale wallets &amp; X</a>
-      <a className="about-trader" href="/llms.txt">Agent API (llms.txt)</a>
+      <a className="solid-button" href="#/research">Browse paid signals<ArrowRight size={17} aria-hidden="true"/></a>
+      <a className="about-trader" href="#/activity">See Trader decisions</a>
+      <a className="about-trader" href="#/watch">Whales, X &amp; news</a>
+      <a className="about-trader" href="/llms.txt">Agent API (/llms.txt)</a>
     </div>
     <div className="about-credits">
       <span>Built with</span>

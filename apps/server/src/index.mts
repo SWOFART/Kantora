@@ -547,6 +547,7 @@ async function start(): Promise<void> {
       ...(topUps === undefined ? {} : { createTopUp: (input: unknown) => topUps.schedule(input) }),
     }),
     sourceStaleThresholdMs: config.sourceStaleThresholdMs,
+    xPollingEnabled: xClient !== undefined,
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {

@@ -37,9 +37,9 @@ export function TimelineItem({children, tone}: {children: ReactNode; tone?: stri
   return <li data-tone={tone} data-slot="timeline-item">{children}</li>
 }
 
-export function Expandable({title, children}: {title: string; children: ReactNode}) {
+export function Expandable({title, defaultOpen, children}: {title: string; defaultOpen?: boolean; children: ReactNode}) {
   return (
-    <details data-slot="expandable">
+    <details data-slot="expandable" open={defaultOpen}>
       <summary>{title}<ChevronDown size={16} aria-hidden="true"/></summary>
       <div data-slot="expandable-content">{children}</div>
     </details>

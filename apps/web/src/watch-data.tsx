@@ -1,7 +1,7 @@
 import { AtSign, Newspaper, Wallet } from 'lucide-react'
 export const groups = {
-  wallets: {title: 'Wallets', caption: 'Transfers and DEX swaps', kind: 'wallet', icon: Wallet},
-  x: {title: 'X', caption: 'Posts from accounts you follow', kind: 'x_profile', icon: AtSign},
+  wallets: {title: 'Whale wallets', caption: 'Transfers and DEX swaps', kind: 'wallet', icon: Wallet},
+  x: {title: 'X accounts', caption: 'Posts from tracked accounts', kind: 'x_profile', icon: AtSign},
   news: {title: 'News', caption: 'Market news and protocol updates', kind: 'official_feed', icon: Newspaper},
 }
 export type Group = keyof typeof groups
@@ -58,4 +58,54 @@ export function networkName(network: string) {
   if (network === 'ethereum-mainnet') return 'Ethereum Mainnet'
   if (network === 'ethereum-sepolia' || network === 'sepolia') return 'Ethereum Sepolia'
   return network
+}
+
+export function assetMeta(asset: string): { symbol: string; decimals: number } {
+  const clean = asset.trim()
+  if (clean.toUpperCase() === 'ETH') return { symbol: 'ETH', decimals: 18 }
+  if (clean === '0.0.429274') return { symbol: 'USDC', decimals: 6 }
+  if (clean.toUpperCase() === 'HBAR') return { symbol: 'HBAR', decimals: 8 }
+  if (clean === '0.0.15058') return { symbol: 'WHBAR', decimals: 8 }
+  return { symbol: clean, decimals: 0 }
+}
+
+export function baseUnitsToDecimalInput(baseUnits: string, asset: string): string {
+  const { decimals } = assetMeta(asset)
+  const clean = baseUnits.trim()
+  if (!/^\d+$/.test(clean)) return baseUnits
+  if (decimals === 0) return BigInt(clean).toString()
+  const value = BigInt(clean)
+  const divisor = 10n ** BigInt(decimals)
+  const whole = (value / divisor).toString()
+  const rem = (value % divisor).toString().padStart(decimals, '0').replace(/0+$/, '')
+  return rem ? `${whole}.${rem}` : whole
+}
+
+export function formatBaseUnits(baseUnits: string, asset: string): string {
+  const { symbol, decimals } = assetMeta(asset)
+  if (decimals === 0 || !/^\d+$/.test(baseUnits.trim())) return `${baseUnits} ${symbol}`
+  const full = baseUnitsToDecimalInput(baseUnits, asset)
+  const [whole, frac = ''] = full.split('.')
+  if (!frac) return `${whole} ${symbol}`
+  if (decimals > 6 && whole !== '0') {
+    const shortFrac = frac.slice(0, 6).replace(/0+$/, '')
+    return `${shortFrac ? `${whole}.${shortFrac}` : whole} ${symbol}`
+  }
+  if (decimals > 6 && frac.length > 6) {
+    const leadingZeros = /^0*/.exec(frac)?.[0].length ?? 0
+    const keep = Math.min(frac.length, Math.max(6, leadingZeros + 4))
+    const shortFrac = frac.slice(0, keep).replace(/0+$/, '')
+    return `${shortFrac ? `${whole}.${shortFrac}` : whole} ${symbol}`
+  }
+  return `${full} ${symbol}`
+}
+
+export function decimalInputToBaseUnits(value: string, asset: string): string | null {
+  const { decimals } = assetMeta(asset)
+  const clean = value.trim()
+  if (!/^\d+(?:\.\d+)?$/.test(clean)) return null
+  const [whole, frac = ''] = clean.split('.')
+  if (frac.length > decimals) return null
+  const combined = whole + frac.padEnd(decimals, '0')
+  return BigInt(combined).toString()
 }

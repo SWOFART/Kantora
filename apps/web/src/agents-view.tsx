@@ -1,12 +1,18 @@
-import { useEffect, useState, type SyntheticEvent } from 'react'
-import { ArrowUpRight, Search } from 'lucide-react'
-import { Empty, Expandable } from './ui-primitives'
+import { useCallback, useEffect, useState } from 'react'
+import { ArrowUpRight, ShieldCheck } from 'lucide-react'
+import { Empty, Expandable, External } from './ui-primitives'
 import { WaitProgress } from './progress'
 
 interface AgentIdentity {
   ensName: string
   status?: 'resolved'
   resolutionSource?: string
+  network?: {
+    name: string
+    chainId: number
+    registryAddress: string
+    resolverAddress: string
+  }
   role: string
   displayName?: string
   description?: string
@@ -36,6 +42,12 @@ interface AgentIdentity {
     priceBaseUnits: string
     recipientAccountId: string | null
   }
+  updatePermissions?: {
+    owner: string
+    scopedUpdater: string | null
+    allowedKeys: readonly string[]
+    policy: string
+  }
 }
 
 interface DirectoryResponse {
@@ -52,23 +64,159 @@ interface LookupOutcome extends Partial<Omit<AgentIdentity, 'status'>> {
   expiredAt?: string
 }
 
+interface VerificationState {
+  loading: boolean
+  outcome?: LookupOutcome
+  error?: string
+}
+
 function AgentPayment({preferences}: {preferences: NonNullable<AgentIdentity['paymentPreferences']>}) {
   return <>
     <div><dt>x402 price</dt><dd>{preferences.priceBaseUnits} base units ({preferences.asset})</dd></div>
     {preferences.recipientAccountId && <div><dt>Payment recipient</dt><dd>{preferences.recipientAccountId}</dd></div>}
-    <div><dt>Research</dt><dd><a href="#/research">Browse signal offers</a></dd></div>
+    <div><dt>Research</dt><dd><a href="#/research">Browse paid signals</a></dd></div>
   </>
+}
+
+function AgentIdentityFields({agent}: {agent: Partial<Omit<AgentIdentity, 'status'>>}) {
+  return (
+    <dl>
+      {agent.ensName && (
+        <div>
+          <dt>ENS name</dt>
+          <dd>
+            <a href={'#/agents/' + encodeURIComponent(agent.ensName)}>{agent.ensName}</a>
+          </dd>
+        </div>
+      )}
+      {agent.displayName && (
+        <div>
+          <dt>Display name</dt>
+          <dd>{agent.displayName}</dd>
+        </div>
+      )}
+      {agent.description && (
+        <div>
+          <dt>Description</dt>
+          <dd>{agent.description}</dd>
+        </div>
+      )}
+      {agent.bindings?.accountId && (
+        <div>
+          <dt>Hedera account</dt>
+          <dd>{agent.bindings.accountId}</dd>
+        </div>
+      )}
+      {agent.bindings?.evmAddress && (
+        <div>
+          <dt>EVM address</dt>
+          <dd>{agent.bindings.evmAddress}</dd>
+        </div>
+      )}
+      {agent.bindings?.hcsTopicId && (
+        <div>
+          <dt>HCS topic</dt>
+          <dd>{agent.bindings.hcsTopicId}</dd>
+        </div>
+      )}
+      {agent.hcs14?.uaid && (
+        <div>
+          <dt>HCS-14 UAID</dt>
+          <dd>{agent.hcs14.uaid}</dd>
+        </div>
+      )}
+      {agent.endpoints?.baseUrl && (
+        <div>
+          <dt>Endpoint</dt>
+          <dd>
+            {agent.endpoints.baseUrl.startsWith('https://') ? (
+              <External url={agent.endpoints.baseUrl}>{agent.endpoints.baseUrl}</External>
+            ) : (
+              agent.endpoints.baseUrl
+            )}
+          </dd>
+        </div>
+      )}
+      {agent.paymentPreferences && <AgentPayment preferences={agent.paymentPreferences}/>}
+      {agent.capabilities && agent.capabilities.length > 0 && (
+        <div>
+          <dt>Capabilities</dt>
+          <dd>{agent.capabilities.join(', ')}</dd>
+        </div>
+      )}
+      {agent.expiresAt && (
+        <div>
+          <dt>Expires at</dt>
+          <dd>{agent.expiresAt}</dd>
+        </div>
+      )}
+    </dl>
+  )
+}
+
+function OnchainVerificationResult({outcome}: {outcome: LookupOutcome}) {
+  if (outcome.status !== 'resolved') {
+    return (
+      <Empty error>
+        {outcome.status.toUpperCase()}
+        {outcome.reason ? ` (${outcome.reason})` : ''}
+        {outcome.expiredAt ? ` · expired ${outcome.expiredAt}` : ''}
+        {outcome.message ? ` — ${outcome.message}` : ''}
+      </Empty>
+    )
+  }
+  return (
+    <section className="source-activity" aria-label="Sepolia ENSv2 verification">
+      <h3>On-chain ENSv2 verification</h3>
+      <dl>
+        <div>
+          <dt>Resolution</dt>
+          <dd>Resolved ({outcome.resolutionSource ?? 'configured_directory'})</dd>
+        </div>
+        {outcome.network?.resolverAddress && (
+          <div>
+            <dt>Sepolia resolver</dt>
+            <dd>
+              <External url={'https://sepolia.etherscan.io/address/' + encodeURIComponent(outcome.network.resolverAddress)}>
+                {outcome.network.resolverAddress}
+              </External>
+            </dd>
+          </div>
+        )}
+        {outcome.updatePermissions?.owner && (
+          <div>
+            <dt>ENS owner</dt>
+            <dd>{outcome.updatePermissions.owner}</dd>
+          </div>
+        )}
+        {outcome.updatePermissions?.scopedUpdater && (
+          <div>
+            <dt>Scoped updater</dt>
+            <dd>{outcome.updatePermissions.scopedUpdater}</dd>
+          </div>
+        )}
+        {outcome.updatePermissions && outcome.updatePermissions.allowedKeys.length > 0 && (
+          <div>
+            <dt>Allowed keys</dt>
+            <dd>{outcome.updatePermissions.allowedKeys.join(', ')}</dd>
+          </div>
+        )}
+        {outcome.resolvedAt && (
+          <div>
+            <dt>Verified at</dt>
+            <dd>{outcome.resolvedAt}</dd>
+          </div>
+        )}
+      </dl>
+    </section>
+  )
 }
 
 export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
   const [directory, setDirectory] = useState<DirectoryResponse | undefined>()
   const [dirLoading, setDirLoading] = useState(true)
   const [dirError, setDirError] = useState('')
-
-  const [query, setQuery] = useState(initialEnsName ?? '')
-  const [lookupLoading, setLookupLoading] = useState(false)
-  const [lookupOutcome, setLookupOutcome] = useState<LookupOutcome | undefined>()
-  const [lookupError, setLookupError] = useState('')
+  const [verifications, setVerifications] = useState<Record<string, VerificationState | undefined>>({})
 
   useEffect(() => {
     const controller = new AbortController()
@@ -96,48 +244,43 @@ export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
     }
   }, [])
 
-  async function resolveName(name: string, signal?: AbortSignal) {
-    const clean = name.trim()
+  const verifyOnChain = useCallback(async (ensName: string, signal?: AbortSignal) => {
+    const clean = ensName.trim().toLowerCase()
     if (!clean) return
-    setLookupLoading(true)
-    setLookupError('')
-    setLookupOutcome(undefined)
+    setVerifications((prev) => ({ ...prev, [clean]: { loading: true } }))
     try {
       const response = await fetch('/api/agents/' + encodeURIComponent(clean), { signal })
       const body = (await response.json().catch(() => null)) as LookupOutcome | null
       if (signal?.aborted) return
       if (body && typeof body.status === 'string') {
-        setLookupOutcome(body)
+        setVerifications((prev) => ({ ...prev, [clean]: { loading: false, outcome: body } }))
         return
       }
-      setLookupError('Unexpected response while resolving ENS name.')
+      setVerifications((prev) => ({ ...prev, [clean]: { loading: false, error: 'Unexpected response while verifying ENS.' } }))
     } catch (error: unknown) {
       if (!signal?.aborted) {
-        setLookupError(error instanceof Error ? error.message : 'Could not resolve ENS name.')
-      }
-    } finally {
-      if (!signal?.aborted) {
-        setLookupLoading(false)
+        setVerifications((prev) => ({
+          ...prev,
+          [clean]: { loading: false, error: error instanceof Error ? error.message : 'Could not verify ENSv2 record.' },
+        }))
       }
     }
-  }
+  }, [])
+
+  const normalizedInitial = initialEnsName?.trim().toLowerCase()
 
   useEffect(() => {
-    if (!initialEnsName) return
-    setQuery(initialEnsName)
+    if (!normalizedInitial) return
     const controller = new AbortController()
-    void resolveName(initialEnsName, controller.signal)
+    void verifyOnChain(normalizedInitial, controller.signal)
     return () => {
       controller.abort()
     }
-  }, [initialEnsName])
+  }, [normalizedInitial, verifyOnChain])
 
-  function submit(event: SyntheticEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const clean = query.trim()
-    if (!clean) return
-    location.hash = '#/agents/' + encodeURIComponent(clean)
-  }
+  const externalLookup = normalizedInitial && directory && !directory.agents.some((a) => a.ensName.toLowerCase() === normalizedInitial)
+    ? verifications[normalizedInitial]
+    : undefined
 
   return (
     <div className="stack">
@@ -165,150 +308,29 @@ export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
               Machine-readable /llms.txt
               <ArrowUpRight size={14} />
             </a>
-            <a className="external" href="#/activity/trades">
-              Trader outcomes
+            <a className="external" href="#/activity">
+              Trader decisions
               <ArrowUpRight size={14} />
             </a>
           </div>
         </div>
       </section>
 
-      <section className="source-setup" aria-label="Find agent by ENS name">
-        <div className="setup-panel agent-search-panel">
-          <form className="agent-search" onSubmit={submit}>
-            <label>
-              Resolve ENSv2 name
-              <div className="inline-row">
-                <input
-                  value={query}
-                  onChange={(event) => {
-                    setQuery(event.target.value)
-                  }}
-                  placeholder="research.kantora.eth"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  required
-                />
-                <button className="solid-button" type="submit" disabled={lookupLoading}>
-                  <Search size={15} aria-hidden="true" />
-                  Resolve
-                </button>
-              </div>
-            </label>
-          </form>
-
-          {lookupLoading && <WaitProgress label="Resolving ENS identity…" />}
-          {lookupError && <Empty error>{lookupError}</Empty>}
-          {lookupOutcome && (
-            <div className="agent-result">
-              {lookupOutcome.status === 'resolved' ? (
-                <dl>
-                  <div>
-                    <dt>ENS name</dt>
-                    <dd>{lookupOutcome.ensName}</dd>
-                  </div>
-                  <div>
-                    <dt>Status</dt>
-                    <dd>
-                      Resolved
-                      {lookupOutcome.resolutionSource ? ` (${lookupOutcome.resolutionSource})` : ''}
-                    </dd>
-                  </div>
-                  {lookupOutcome.displayName && (
-                    <div>
-                      <dt>Display name</dt>
-                      <dd>{lookupOutcome.displayName}</dd>
-                    </div>
-                  )}
-                  {lookupOutcome.role && (
-                    <div>
-                      <dt>Role</dt>
-                      <dd>{lookupOutcome.role}</dd>
-                    </div>
-                  )}
-                  {lookupOutcome.description && (
-                    <div>
-                      <dt>Description</dt>
-                      <dd>{lookupOutcome.description}</dd>
-                    </div>
-                  )}
-                  {lookupOutcome.bindings?.accountId && (
-                    <div>
-                      <dt>Hedera account</dt>
-                      <dd>{lookupOutcome.bindings.accountId}</dd>
-                    </div>
-                  )}
-                  {lookupOutcome.bindings?.evmAddress && (
-                    <div>
-                      <dt>EVM address</dt>
-                      <dd>{lookupOutcome.bindings.evmAddress}</dd>
-                    </div>
-                  )}
-                  {lookupOutcome.bindings?.hcsTopicId && (
-                    <div>
-                      <dt>HCS topic</dt>
-                      <dd>{lookupOutcome.bindings.hcsTopicId}</dd>
-                    </div>
-                  )}
-                  {lookupOutcome.hcs14?.uaid && (
-                    <div>
-                      <dt>HCS-14 UAID</dt>
-                      <dd>{lookupOutcome.hcs14.uaid}</dd>
-                    </div>
-                  )}
-                  {lookupOutcome.endpoints?.baseUrl && (
-                    <div>
-                      <dt>Endpoint</dt>
-                      <dd>
-                        {lookupOutcome.endpoints.baseUrl.startsWith('https://') ? (
-                          <a
-                            className="external"
-                            href={lookupOutcome.endpoints.baseUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {lookupOutcome.endpoints.baseUrl}
-                            <ArrowUpRight size={14} />
-                          </a>
-                        ) : (
-                          lookupOutcome.endpoints.baseUrl
-                        )}
-                      </dd>
-                    </div>
-                  )}
-                  {lookupOutcome.paymentPreferences && <AgentPayment preferences={lookupOutcome.paymentPreferences}/>}
-                  {lookupOutcome.capabilities && lookupOutcome.capabilities.length > 0 && (
-                    <div>
-                      <dt>Capabilities</dt>
-                      <dd>{lookupOutcome.capabilities.join(', ')}</dd>
-                    </div>
-                  )}
-                  {lookupOutcome.resolvedAt && (
-                    <div>
-                      <dt>Resolved at</dt>
-                      <dd>{lookupOutcome.resolvedAt}</dd>
-                    </div>
-                  )}
-                  {lookupOutcome.expiresAt && (
-                    <div>
-                      <dt>Expires at</dt>
-                      <dd>{lookupOutcome.expiresAt}</dd>
-                    </div>
-                  )}
-                </dl>
-              ) : (
-                <Empty error>
-                  {lookupOutcome.status.toUpperCase()}
-                  {lookupOutcome.reason ? ` (${lookupOutcome.reason})` : ''}
-                  {lookupOutcome.expiredAt ? ` · expired ${lookupOutcome.expiredAt}` : ''}
-                  {lookupOutcome.message ? ` — ${lookupOutcome.message}` : ''}
-                </Empty>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
+      {externalLookup && (
+        <section className="source-setup" aria-label="Resolved ENS agent">
+          <div className="setup-panel agent-search-panel">
+            <strong>{normalizedInitial}</strong>
+            {externalLookup.loading && <WaitProgress label="Querying Sepolia ENSv2…" />}
+            {externalLookup.error && <Empty error>{externalLookup.error}</Empty>}
+            {externalLookup.outcome && (
+              <>
+                {externalLookup.outcome.status === 'resolved' && <AgentIdentityFields agent={externalLookup.outcome} />}
+                <OnchainVerificationResult outcome={externalLookup.outcome} />
+              </>
+            )}
+          </div>
+        </section>
+      )}
 
       {dirLoading ? (
         <WaitProgress label="Loading agent directory…" />
@@ -316,87 +338,34 @@ export function AgentsView({ initialEnsName }: { initialEnsName?: string }) {
         <Empty error>{dirError}</Empty>
       ) : directory ? (
         <div className="stack">
-          {directory.agents.map((agent) => (
-            <Expandable key={agent.ensName} title={`${agent.ensName} · ${agent.role}`}>
-              <dl>
-                <div>
-                  <dt>ENS name</dt>
-                  <dd>
-                    <a href={'#/agents/' + encodeURIComponent(agent.ensName)}>{agent.ensName}</a>
-                  </dd>
+          {directory.agents.map((agent) => {
+            const key = agent.ensName.toLowerCase()
+            const state = verifications[key]
+            const isSelected = normalizedInitial === key
+            return (
+              <Expandable key={agent.ensName} title={`${agent.ensName} · ${agent.role}`} defaultOpen={isSelected}>
+                <AgentIdentityFields agent={agent} />
+                <div className="admin-budget-actions">
+                  <button
+                    type="button"
+                    className="plain-button"
+                    disabled={state?.loading}
+                    onClick={() => { void verifyOnChain(agent.ensName) }}
+                  >
+                    <ShieldCheck size={15} aria-hidden="true" />
+                    {state?.loading
+                      ? 'Verifying on Sepolia…'
+                      : state?.outcome?.status === 'resolved'
+                        ? 'Re-verify ENSv2 on-chain'
+                        : 'Verify ENSv2 on-chain'}
+                  </button>
                 </div>
-                {agent.displayName && (
-                  <div>
-                    <dt>Display name</dt>
-                    <dd>{agent.displayName}</dd>
-                  </div>
-                )}
-                {agent.bindings?.accountId && (
-                  <div>
-                    <dt>Hedera account</dt>
-                    <dd>{agent.bindings.accountId}</dd>
-                  </div>
-                )}
-                {agent.bindings?.evmAddress && (
-                  <div>
-                    <dt>EVM address</dt>
-                    <dd>{agent.bindings.evmAddress}</dd>
-                  </div>
-                )}
-                {agent.bindings?.hcsTopicId && (
-                  <div>
-                    <dt>HCS topic</dt>
-                    <dd>{agent.bindings.hcsTopicId}</dd>
-                  </div>
-                )}
-                {agent.hcs14?.uaid && (
-                  <div>
-                    <dt>HCS-14 UAID</dt>
-                    <dd>{agent.hcs14.uaid}</dd>
-                  </div>
-                )}
-                {agent.endpoints?.baseUrl && (
-                  <div>
-                    <dt>Endpoint</dt>
-                    <dd>
-                      {agent.endpoints.baseUrl.startsWith('https://') ? (
-                        <a
-                          className="external"
-                          href={agent.endpoints.baseUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {agent.endpoints.baseUrl}
-                          <ArrowUpRight size={14} />
-                        </a>
-                      ) : (
-                        agent.endpoints.baseUrl
-                      )}
-                    </dd>
-                  </div>
-                )}
-                {agent.paymentPreferences && <AgentPayment preferences={agent.paymentPreferences}/>}
-                {agent.capabilities && agent.capabilities.length > 0 && (
-                  <div>
-                    <dt>Capabilities</dt>
-                    <dd>{agent.capabilities.join(', ')}</dd>
-                  </div>
-                )}
-                {agent.resolvedAt && (
-                  <div>
-                    <dt>Resolved at</dt>
-                    <dd>{agent.resolvedAt}</dd>
-                  </div>
-                )}
-                {agent.expiresAt && (
-                  <div>
-                    <dt>Expires at</dt>
-                    <dd>{agent.expiresAt}</dd>
-                  </div>
-                )}
-              </dl>
-            </Expandable>
-          ))}
+                {state?.loading && <WaitProgress label="Querying Sepolia ENSv2…" />}
+                {state?.error && <Empty error>{state.error}</Empty>}
+                {state?.outcome && <OnchainVerificationResult outcome={state.outcome} />}
+              </Expandable>
+            )
+          })}
         </div>
       ) : null}
     </div>

@@ -63,6 +63,7 @@ export interface HttpServerOptions {
   readNews?: ReturnType<typeof createNewsReader>;
   sourceRoutes?: (request: Request) => Promise<Response>;
   sourceStaleThresholdMs?: number;
+  xPollingEnabled?: boolean;
   nowMs?: () => number;
   version?: string;
   startedAtMs?: number;
@@ -188,6 +189,9 @@ export async function buildHealthPayload(options: HttpServerOptions): Promise<He
       staleThresholdMs: options.sourceStaleThresholdMs ?? 180_000,
       nowMs,
       startedAtMs,
+      ...(options.xPollingEnabled === undefined
+        ? {}
+        : { xPollingEnabled: options.xPollingEnabled }),
     });
   }
 
