@@ -128,7 +128,7 @@
 
 [data-tune][data-tone=dark] :is(.grid-history-link:hover, .grid-copy:hover) { background: var(--tune-hover); }
 
-[data-tune][data-tone=dark] :is(.grid-mark, .plain-button, .setup-form input, .setup-form select, .agent-search input, .skip:focus) {
+[data-tune][data-tone=dark] :is(.grid-mark, .plain-button, .setup-form input, .setup-form select, .setup-form textarea, .agent-search input, .skip:focus) {
   color: var(--ink);
   border-color: var(--line);
   background: var(--tune-paper);

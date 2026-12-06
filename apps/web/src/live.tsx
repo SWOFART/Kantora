@@ -6,6 +6,7 @@ import { coindeskFeed, SourceSetup, sourceSetup } from './source-setup'
 import {
   DirectXPolicyPanel,
   LinkAttributionPanel,
+  ManualImportPanel,
   OwnerBar,
   SourceOwnerControls,
   type ManagedSource,
@@ -51,12 +52,35 @@ if (tunedPreview) {
 }
 
 
+type CorrelatedEvidenceRef = {
+  eventId: string
+  sourceId: string
+  kind: 'official_announcement' | 'wallet_swap' | 'wallet_transfer' | 'unsupported_claim'
+  evidenceUrl: string
+  publishedAt: string
+  assetSymbol: string
+  correlationStatus: 'verified_match' | 'ambiguous_attribution'
+  attributionSource: string
+  attributionVerificationStatus: string
+  attributionEvidenceUrl?: string
+}
 type EventRead = {
-  id: string; sourceId: string; observedAt: string; evidenceUrl: string; eligibleForDecision?: boolean
+  id: string
+  sourceId: string
+  observedAt: string
+  evidenceUrl: string
+  eligibleForDecision?: boolean
+  kind?: string
+  validationOutcome?: string
+  summary?: string
+  publishedAt?: string
+  provenance?: string
+  asset?: { symbol: string; network?: string }
+  linkedEvidence?: CorrelatedEvidenceRef[]
 }
 type Decision = {id: string; eventId: string; status: string; action?: string; reason?: {code: string}}
 type Source = ManagedSource
-type SourceHealth = {sourceId: string; freshness: string; lastErrorMessage?: string}
+type SourceHealth = {sourceId: string; freshness: string; lastErrorMessage?: string; searchWindowGap?: boolean}
 type AttributionLink = {
   id: string
   xSourceId: string
@@ -270,6 +294,7 @@ function Watch({
       {(group === 'wallets' || group === 'x') && (
         <LinkAttributionPanel xSources={xSources} walletSources={walletSources} ownerToken={ownerToken} onLinked={refresh}/>
       )}
+      <ManualImportPanel ownerToken={ownerToken} onImported={refresh}/>
       {list.map(source => {
           const state = details.data?.sources.find(item => item.sourceId === source.id)
           const relatedLinks = links.data?.links.filter(
@@ -278,7 +303,14 @@ function Watch({
           const fields: [string, ReactNode][] = []
           if (source.handle) fields.push(['Account', '@' + source.handle])
           if (source.xUserId) fields.push(['X user ID', source.xUserId])
-          if (source.network) fields.push(['Blockchain', source.network === 'hedera-testnet' ? 'Hedera Testnet' : source.network])
+          if (source.network) fields.push([
+            'Blockchain',
+            source.network === 'hedera-testnet'
+              ? 'Hedera Testnet'
+              : source.network === 'ethereum-mainnet'
+                ? 'Ethereum Mainnet'
+                : source.network,
+          ])
           if (source.address) fields.push(['Address', source.address])
           if (source.feedUrl) fields.push(['Feed', <External url={source.feedUrl}>Open feed</External>])
           if (source.enabled === false) {
@@ -287,6 +319,9 @@ function Watch({
             fields.push(['Monitoring', state.freshness === 'fresh' ? 'Receiving updates' : state.freshness === 'stale' ? 'Updates delayed' : 'Waiting for updates'])
           } else if (details.data) {
             fields.push(['Monitoring', group === 'x' && research?.xTimelineConfigured === false ? 'Off' : 'Waiting for first check'])
+          }
+          if (state?.searchWindowGap === true) {
+            fields.push(['Recovery gap', 'Outage exceeded 7-day X Recent Search window'])
           }
           if (source.enabled !== false && state?.freshness !== 'fresh' && state?.lastErrorMessage) {
             fields.push(['Last error', state.lastErrorMessage])
@@ -325,6 +360,27 @@ function Watch({
   }}</State>
 }
 
+function verificationLabel(event: EventRead): string | undefined {
+  if (event.validationOutcome === 'verified_announcement') return 'Verified announcement'
+  if (event.validationOutcome === 'confirmed_wallet_swap') return 'Confirmed wallet swap'
+  if (event.validationOutcome === 'ordinary_transfer') return 'Ordinary transfer'
+  if (event.validationOutcome === 'unsupported_claim') return 'Unverified claim'
+  return undefined
+}
+function provenanceLabel(provenance?: string): string | undefined {
+  if (provenance === 'manual_import') return 'Manual import'
+  if (provenance === 'x_recent_search') return 'Filtered X search'
+  return undefined
+}
+function eventActivityHint(event?: EventRead): string | undefined {
+  if (!event) return undefined
+  const parts: string[] = []
+  if (event.linkedEvidence && event.linkedEvidence.length > 0) parts.push('Linked evidence')
+  if (event.validationOutcome === 'unsupported_claim') parts.push('Unverified claim')
+  else if (event.provenance === 'manual_import') parts.push('Manual import')
+  return parts.length > 0 ? parts.join(' · ') : undefined
+}
+
 const filters = {all: 'All', review: 'To review', trades: 'Trades'} as const
 type Filter = keyof typeof filters
 function Activity({filter}: {filter: Filter}) {
@@ -352,11 +408,14 @@ function Activity({filter}: {filter: Filter}) {
       if (gridPreview) return <Suspense fallback={<WaitProgress label="Loading history…"/>}>
         <GridHistory rows={rows.map(({event, decision, id}) => {
           const source = event ? sourceById.get(event.sourceId) : undefined
+          const hint = eventActivityHint(event)
+          const baseDetail = decision?.reason ? labelReason(decision.reason.code) : source?.label
+          const detail = [baseDetail, hint].filter(Boolean).join(' · ') || undefined
           return {
             id,
             href: detailLink(decision ? 'decisions' : 'events', id),
             title: event ? eventTitle(event, source) : 'Market signal',
-            detail: decision?.reason ? labelReason(decision.reason.code) : source?.label,
+            detail,
             status: statusText(decision),
             ...(event ? {time: 'Seen ' + date(event.observedAt), timestamp: event.observedAt} : {}),
           }
@@ -365,10 +424,13 @@ function Activity({filter}: {filter: Filter}) {
       return <Timeline aria-label="Activity">
         {rows.map(({event, decision, id}) => {
           const source = event ? sourceById.get(event.sourceId) : undefined
+          const hint = eventActivityHint(event)
+          const baseDetail = decision?.reason ? labelReason(decision.reason.code) : source && event && eventTitle(event, source) !== source.label ? source.label : undefined
+          const copyDetail = [baseDetail, hint].filter(Boolean).join(' · ')
           return <TimelineItem key={id} tone={decision?.status.toLowerCase()}>
             <a className="activity-row" href={detailLink(decision ? 'decisions' : 'events', id)}>
               <div className="activity-copy"><strong>{event ? eventTitle(event, source) : 'Market signal'}</strong>
-                <small>{decision?.reason ? labelReason(decision.reason.code) : source && event && eventTitle(event, source) !== source.label ? source.label : null}</small></div>
+                <small>{copyDetail || null}</small></div>
               <div className="activity-status"><span>{statusText(decision)}</span>
                 {event && <time dateTime={event.observedAt}>Seen {date(event.observedAt)}</time>}</div>
             </a>
@@ -380,17 +442,43 @@ function Activity({filter}: {filter: Filter}) {
 }
 
 function EventDetail({id}: {id: string}) {
-  const result = useAPI<{event: EventRead}>('/events/' + id)
+  const result = useAPI<{event: EventRead}>('/events/' + encodeURIComponent(safeDecode(id)))
   const sources = useAPI<{sources: Source[]}>('/sources')
   return <State result={result}>{({event}) => {
     const source = sources.data?.sources.find(item => item.id === event.sourceId)
+    const verification = verificationLabel(event)
+    const intake = provenanceLabel(event.provenance)
     return <div className="stack">
       <h2>{eventTitle(event, source)}</h2>
       <Fields items={[
         ['Seen', date(event.observedAt)],
+        ...(event.publishedAt ? [['Published', date(event.publishedAt)] as [string, string]] : []),
         ['Source', <External url={event.evidenceUrl}>{source?.label ?? 'Open original'}</External>],
+        ...(verification ? [['Verification', verification] as [string, string]] : []),
+        ...(intake ? [['Intake', intake] as [string, string]] : []),
+        ...(event.asset ? [['Asset', event.asset.symbol] as [string, string]] : []),
+        ...(event.summary ? [['Summary', event.summary] as [string, string]] : []),
         ...(event.eligibleForDecision === false ? [['Review', 'Not eligible'] as [string, string]] : []),
       ]}/>
+      {event.linkedEvidence && event.linkedEvidence.length > 0 && (
+        <section className="linked-evidence" aria-label="Linked evidence">
+          <h3>Linked evidence</h3>
+          {event.linkedEvidence.map(ref => (
+            <section key={ref.eventId} className="quote">
+              <Fields items={[
+                ['Match', ref.correlationStatus === 'verified_match' ? 'Verified match' : 'Ambiguous attribution (unverified)'],
+                ['Asset', ref.assetSymbol],
+                ['Record', <a href={detailLink('events', ref.eventId)}>Open in Activity</a>],
+                ['Proof', <External url={ref.evidenceUrl}>Open original proof</External>],
+                ['Attribution', <>
+                  {ref.attributionSource} · {ref.attributionVerificationStatus.replaceAll('_', ' ')}
+                  {ref.attributionEvidenceUrl && <>{' · '}<External url={ref.attributionEvidenceUrl}>evidence</External></>}
+                </>],
+              ]}/>
+            </section>
+          ))}
+        </section>
+      )}
       <Expandable title="Record details"><Fields items={[[ 'Signal ID', event.id ], ['Source ID', event.sourceId]]}/></Expandable>
     </div>
   }}</State>

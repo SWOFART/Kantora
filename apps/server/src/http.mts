@@ -3,7 +3,6 @@ import type { Pool } from 'pg';
 import { AGENT_IDENTITY_SCHEMA_VERSION, SEPOLIA_CHAIN_ID } from '@kantora/contracts/agent-identity';
 import type { HederaDeploymentManifest } from '@kantora/contracts/deployment-manifest';
 import { TRADER_API_VERSION } from '../../../packages/contracts/src/event-decision-reads.mts';
-import { toEventReadProjection } from '../../../packages/contracts/src/events.mts';
 import { checkDatabaseHealth } from './db/pool.mts';
 import { writeWebAsset } from './http/web.mts';
 import type { AgentDirectory } from './identity/agent-directory.mts';
@@ -14,6 +13,10 @@ import {
   type IngestionHealthSummary,
 } from './ingestion/worker-runner.mts';
 import type { PublishedDecisionReader } from './persistence/postgres-trader-store.mts';
+import {
+  correlateEventsWithAttribution,
+  toPublicEventRead,
+} from './research/evidence-correlation.mts';
 import type { KantoraWorker, WorkerSnapshot } from './worker.mts';
 
 export interface HealthPayload {
@@ -382,8 +385,14 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
     }
 
     if (pathname === '/events' && options.ingestionStore !== undefined) {
-      const events = await options.ingestionStore.listEvents({ dataSource: 'live' });
-      writeRead(res, method, 200, { events: events.map(toEventReadProjection) });
+      const [events, links] = await Promise.all([
+        options.ingestionStore.listEvents({ dataSource: 'live' }),
+        options.trustedSources?.listAttributionLinks('live') ?? Promise.resolve([]),
+      ]);
+      const correlations = correlateEventsWithAttribution({ events, links });
+      writeRead(res, method, 200, {
+        events: events.map((event) => toPublicEventRead(event, correlations.get(event.id))),
+      });
       return;
     }
 
@@ -402,7 +411,15 @@ export function createKantoraHttpServer(options: HttpServerOptions): Server {
       if (detail[1] === 'events' && options.ingestionStore !== undefined) {
         const event = await options.ingestionStore.getEventById(id);
         if (event?.dataSource === 'live') {
-          writeRead(res, method, 200, { event: toEventReadProjection(event) });
+          let linked: ReturnType<ReturnType<typeof correlateEventsWithAttribution>['get']>;
+          if (options.trustedSources !== undefined) {
+            const [events, links] = await Promise.all([
+              options.ingestionStore.listEvents({ dataSource: 'live' }),
+              options.trustedSources.listAttributionLinks('live'),
+            ]);
+            linked = correlateEventsWithAttribution({ events, links }).get(event.id);
+          }
+          writeRead(res, method, 200, { event: toPublicEventRead(event, linked) });
           return;
         }
       }

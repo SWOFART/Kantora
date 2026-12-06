@@ -117,6 +117,7 @@ export function SourceSetup({
               Blockchain
               <select name="network" defaultValue="hedera-testnet" required>
                 <option value="hedera-testnet">Hedera Testnet</option>
+                <option value="ethereum-mainnet">Ethereum Mainnet</option>
               </select>
             </label>
             <label>
@@ -124,6 +125,8 @@ export function SourceSetup({
               <input
                 name="address"
                 placeholder="0.0.123456 or 0x…"
+                pattern="(0\.0\.[1-9][0-9]*|0x[a-fA-F0-9]{40})"
+                title="Hedera account ID (0.0.123456) or Ethereum address (0x...)"
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}

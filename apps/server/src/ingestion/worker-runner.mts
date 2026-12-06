@@ -1,10 +1,16 @@
+import type { EventAssetRef } from '../../../../packages/contracts/src/events.mts';
 import type { TrustedSource } from '../../../../packages/contracts/src/trusted-sources.mts';
+import {
+  pollEthereumWalletSource,
+  type EthereumWalletClient,
+} from './ethereum-client.mts';
 import type { DurableIngestionStore, SourceHealthState } from './event-store.mts';
 import {
   createHederaMirrorClient,
   pollCoinDeskRssSource,
   pollHederaWalletSource,
   pollXProfileSource,
+  pollXRecentSearchSource,
   runIsolatedIngestionCycle,
   type CoinDeskRssCacheEntry,
   type HederaMirrorClient,
@@ -12,7 +18,12 @@ import {
 } from './live-fetchers.mts';
 import type { TrustedSourceStore } from './trusted-sources.mts';
 import type { SupportedPoolConfig } from './wallet-activity.mts';
-import type { XTimelineResult } from './x-client.mts';
+import {
+  X_RECENT_SEARCH_WINDOW_MS,
+  type XReadBudgetTracker,
+  type XSearchPageResult,
+  type XTimelineResult,
+} from './x-client.mts';
 
 export type SourceFreshnessState = 'fresh' | 'stale' | 'never_succeeded';
 
@@ -27,6 +38,7 @@ export interface EvaluatedSourceHealth {
   ageMs: number | null;
   lastErrorAt: string | null;
   lastErrorMessage: string | null;
+  searchWindowGap?: boolean;
 }
 
 export interface IngestionHealthSummary {
@@ -57,12 +69,26 @@ export interface DurableIngestionRunnerOptions {
   mirrorClient?: HederaMirrorClient;
   mirrorBaseUrl?: string;
   supportedPools?: readonly SupportedPoolConfig[];
+  ethereumClient?: EthereumWalletClient;
+  supportedEthereumPools?: readonly SupportedPoolConfig[];
+  ethereumKnownAssets?: readonly (EventAssetRef & { address: string })[];
+  knownExchangeAddresses?: Readonly<Record<string, string>>;
   fetchImpl?: typeof fetch;
   fetchTimeoutMs?: number;
   fetchXTimeline?: (
     xUserId: string,
     params?: { sinceId?: string; maxResults?: number },
   ) => Promise<XTimelineResult>;
+  searchXRecent?: (params: {
+    query: string;
+    sinceId?: string;
+    startTime?: string;
+    nextToken?: string;
+    maxResults?: number;
+  }) => Promise<XSearchPageResult>;
+  xSearchTerms?: readonly string[];
+  xPriorityHandles?: readonly string[];
+  xReadBudget?: XReadBudgetTracker;
   logger?: (entry: Record<string, unknown>) => void;
 }
 
@@ -164,13 +190,16 @@ export function createDurableIngestionRunner(options: DurableIngestionRunnerOpti
         sourceCount: sources.length,
       });
 
+      const priorityHandles = new Set(
+        (options.xPriorityHandles ?? []).map((handle) => handle.replace(/^@/, '').toLowerCase()),
+      );
       const pollers: Array<() => Promise<SourcePollOutcome>> = [];
 
       for (const source of sources) {
         if (source.enabled === false) {
           continue;
         }
-        if (source.kind === 'official_feed' && source.provider === 'coindesk_rss') {
+        if (source.kind === 'official_feed') {
           pollers.push(async () => {
             const sourceStart = Date.now();
             const outcome = await pollCoinDeskRssSource({
@@ -228,14 +257,27 @@ export function createDurableIngestionRunner(options: DurableIngestionRunnerOpti
           continue;
         }
 
-        if (source.kind === 'x_profile' && options.fetchXTimeline !== undefined) {
-          const fetchTimeline = options.fetchXTimeline;
+        if (
+          source.kind === 'wallet' &&
+          source.network === 'ethereum-mainnet' &&
+          options.ethereumClient !== undefined
+        ) {
+          const ethereumClient = options.ethereumClient;
           pollers.push(async () => {
             const sourceStart = Date.now();
-            const outcome = await pollXProfileSource({
+            const outcome = await pollEthereumWalletSource({
               source,
               store: options.ingestionStore,
-              fetchTimeline,
+              ethereumClient,
+              ...(options.supportedEthereumPools === undefined
+                ? {}
+                : { supportedPools: options.supportedEthereumPools }),
+              ...(options.ethereumKnownAssets === undefined
+                ? {}
+                : { knownAssets: options.ethereumKnownAssets }),
+              ...(options.knownExchangeAddresses === undefined
+                ? {}
+                : { knownExchangeAddresses: options.knownExchangeAddresses }),
               observedAt,
             });
             log({
@@ -246,7 +288,6 @@ export function createDurableIngestionRunner(options: DurableIngestionRunnerOpti
               ok: outcome.ok,
               insertedCount: outcome.persisted?.inserted.length ?? 0,
               duplicateCount: outcome.persisted?.duplicates.length ?? 0,
-              directTokenPostCount: outcome.directTokenPosts?.length ?? 0,
               cursor: outcome.persisted?.cursor ?? null,
               durationMs: Date.now() - sourceStart,
               ...(outcome.errorMessage === undefined
@@ -255,6 +296,73 @@ export function createDurableIngestionRunner(options: DurableIngestionRunnerOpti
             });
             return outcome;
           });
+          continue;
+        }
+
+        if (source.kind === 'x_profile') {
+          const isPriority = priorityHandles.has(source.handle.toLowerCase());
+          if (options.searchXRecent !== undefined && !isPriority) {
+            const searchRecent = options.searchXRecent;
+            pollers.push(async () => {
+              const sourceStart = Date.now();
+              const outcome = await pollXRecentSearchSource({
+                source,
+                store: options.ingestionStore,
+                searchRecent,
+                ...(options.xSearchTerms === undefined ? {} : { searchTerms: options.xSearchTerms }),
+                ...(options.xReadBudget === undefined ? {} : { budgetTracker: options.xReadBudget }),
+                observedAt,
+              });
+              log({
+                event: 'ingestion_source_polled',
+                timestamp: new Date().toISOString(),
+                sourceId: source.id,
+                kind: source.kind,
+                ok: outcome.ok,
+                insertedCount: outcome.persisted?.inserted.length ?? 0,
+                duplicateCount: outcome.persisted?.duplicates.length ?? 0,
+                directTokenPostCount: outcome.directTokenPosts?.length ?? 0,
+                postsReturnedBeforeFilter: outcome.postsReturnedBeforeFilter ?? 0,
+                ...(outcome.searchWindowGap ? { searchWindowGap: true } : {}),
+                cursor: outcome.persisted?.cursor ?? null,
+                durationMs: Date.now() - sourceStart,
+                ...(outcome.errorMessage === undefined
+                  ? {}
+                  : { error: redactOperationalError(outcome.errorMessage) }),
+              });
+              return outcome;
+            });
+            continue;
+          }
+
+          if (options.fetchXTimeline !== undefined) {
+            const fetchTimeline = options.fetchXTimeline;
+            pollers.push(async () => {
+              const sourceStart = Date.now();
+              const outcome = await pollXProfileSource({
+                source,
+                store: options.ingestionStore,
+                fetchTimeline,
+                observedAt,
+              });
+              log({
+                event: 'ingestion_source_polled',
+                timestamp: new Date().toISOString(),
+                sourceId: source.id,
+                kind: source.kind,
+                ok: outcome.ok,
+                insertedCount: outcome.persisted?.inserted.length ?? 0,
+                duplicateCount: outcome.persisted?.duplicates.length ?? 0,
+                directTokenPostCount: outcome.directTokenPosts?.length ?? 0,
+                cursor: outcome.persisted?.cursor ?? null,
+                durationMs: Date.now() - sourceStart,
+                ...(outcome.errorMessage === undefined
+                  ? {}
+                  : { error: redactOperationalError(outcome.errorMessage) }),
+              });
+              return outcome;
+            });
+          }
         }
       }
 
@@ -319,6 +427,9 @@ export function evaluateSourceFreshness(options: {
   const sources: EvaluatedSourceHealth[] = [];
 
   for (const sourceId of Array.from(allSourceIds).sort()) {
+    if (sourceId.startsWith('src:manual:')) {
+      continue;
+    }
     const reg = registeredById.get(sourceId);
     if (reg?.enabled === false) {
       continue;
@@ -358,6 +469,11 @@ export function evaluateSourceFreshness(options: {
       }
     }
 
+    const searchWindowGap =
+      reg?.kind === 'x_profile' &&
+      ((lastSuccessAt !== null && ageMs !== null && ageMs > X_RECENT_SEARCH_WINDOW_MS) ||
+        Boolean(cur?.lastErrorMessage?.toLowerCase().includes('search window gap')));
+
     sources.push({
       sourceId,
       kind: reg?.kind ?? 'unknown',
@@ -369,6 +485,7 @@ export function evaluateSourceFreshness(options: {
       ageMs,
       lastErrorAt: cur?.lastErrorAt ?? null,
       lastErrorMessage: redactOperationalError(cur?.lastErrorMessage),
+      ...(searchWindowGap ? { searchWindowGap: true } : {}),
     });
   }
 

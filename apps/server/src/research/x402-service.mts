@@ -24,6 +24,8 @@ import {
 } from '../../../../packages/contracts/src/research-x402.mts';
 import {
   SIGNAL_SERIALIZATION_VERSION,
+  SIGNAL_SERIALIZATION_VERSION_V2,
+  type SignalEvidenceRef,
   type SignalVerificationKey,
   type SignedResearchSignal,
 } from '../../../../packages/contracts/src/signed-signals.mts';
@@ -88,6 +90,7 @@ export interface PublishOfferInput {
   network: string;
   recipient: string;
   expiresAt: string;
+  linkedEvidence?: readonly SignalEvidenceRef[];
 }
 
 export interface FacilitatorPurchaseRequest {
@@ -135,6 +138,7 @@ export interface ResearchX402ServiceOptions {
 interface StoredOffer {
   offer: ResearchSignalOffer;
   event: KantoraEvent;
+  linkedEvidence?: readonly SignalEvidenceRef[];
 }
 
 export class ResearchX402Service {
@@ -182,7 +186,13 @@ export class ResearchX402Service {
       keyId: activeKey.keyId,
       expiresAt: input.expiresAt,
     });
-    this.#offers.set(offer.offerId, { offer, event });
+    this.#offers.set(offer.offerId, {
+      offer,
+      event,
+      ...(input.linkedEvidence !== undefined && input.linkedEvidence.length > 0
+        ? { linkedEvidence: input.linkedEvidence }
+        : {}),
+    });
     return offer;
   }
 
@@ -196,7 +206,13 @@ export class ResearchX402Service {
 
   async handlePurchaseRequest(
     request: ResearchSignalPurchaseRequest,
-    options: PurchaseAuthorization & { verifiedRecovery?: { offer: ResearchSignalOffer; event: KantoraEvent } } = {},
+    options: PurchaseAuthorization & {
+      verifiedRecovery?: {
+        offer: ResearchSignalOffer;
+        event: KantoraEvent;
+        linkedEvidence?: readonly SignalEvidenceRef[];
+      };
+    } = {},
   ): Promise<ResearchPurchaseHttpResult> {
     let offerId: string;
     let buyer: string;
@@ -321,7 +337,7 @@ export class ResearchX402Service {
       };
     }
 
-    const { offer, event } = storedOffer;
+    const { offer, event, linkedEvidence } = storedOffer;
     if (
       proof.payer !== buyer ||
       proof.recipient !== offer.recipient ||
@@ -368,9 +384,12 @@ export class ResearchX402Service {
               txId: event.evidence.txId,
             }
           : { url: inferenceResult.evidenceUrl };
+      const hasLinked = linkedEvidence !== undefined && linkedEvidence.length > 0;
 
       const signal = await this.#keyRing.signSignal({
-        serializationVersion: SIGNAL_SERIALIZATION_VERSION,
+        serializationVersion: hasLinked
+          ? SIGNAL_SERIALIZATION_VERSION_V2
+          : SIGNAL_SERIALIZATION_VERSION,
         signalId,
         eventId: event.id,
         dataSource: event.dataSource,
@@ -379,6 +398,7 @@ export class ResearchX402Service {
         outcome: inferenceResult.outcome,
         summary: inferenceResult.summary,
         evidence: evidenceRef,
+        ...(hasLinked ? { linkedEvidence } : {}),
         observedAt: event.observedAt,
         issuedAt,
         expiresAt,
@@ -711,7 +731,7 @@ export class ResearchX402Service {
       };
     }
 
-    const { offer, event } = storedOffer;
+    const { offer, event, linkedEvidence } = storedOffer;
     const settleAndSign = async (): Promise<PersistedResearchPurchase> => {
       const settlement = await facilitator.settlePayment(
         verification.paymentPayload,
@@ -736,9 +756,12 @@ export class ResearchX402Service {
               txId: event.evidence.txId,
             }
           : { url: inferenceResult.evidenceUrl };
+      const hasLinked = linkedEvidence !== undefined && linkedEvidence.length > 0;
 
       const signal = await this.#keyRing.signSignal({
-        serializationVersion: SIGNAL_SERIALIZATION_VERSION,
+        serializationVersion: hasLinked
+          ? SIGNAL_SERIALIZATION_VERSION_V2
+          : SIGNAL_SERIALIZATION_VERSION,
         signalId,
         eventId: event.id,
         dataSource: event.dataSource,
@@ -747,6 +770,7 @@ export class ResearchX402Service {
         outcome: inferenceResult.outcome,
         summary: inferenceResult.summary,
         evidence: evidenceRef,
+        ...(hasLinked ? { linkedEvidence } : {}),
         observedAt: event.observedAt,
         issuedAt,
         expiresAt,

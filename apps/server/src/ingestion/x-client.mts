@@ -14,6 +14,7 @@ import {
   parseKantoraEvent,
   type DirectXTokenPost,
   type EventAssetRef,
+  type EventIntakeProvenance,
   type OfficialAnnouncementEvent,
   type UnsupportedClaimEvent,
 } from '../../../../packages/contracts/src/events.mts';
@@ -27,6 +28,22 @@ export const X_API_REQUIRED_PERMISSIONS = [
   'App-only OAuth 2.0 Bearer Token (or OAuth 2.0 user context)',
   'users.read (GET /2/users/by/username/:username)',
   'tweet.read (GET /2/users/:id/tweets)',
+] as const;
+
+export const X_RECENT_SEARCH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const DEFAULT_X_SEARCH_TERMS = [
+  'HBAR',
+  'Hedera',
+  'WHBAR',
+  'SAUCE',
+  'SaucerSwap',
+  'ETH',
+  'Ethereum',
+  'USDC',
+  'Uniswap',
+  '0.0.',
+  '0x',
 ] as const;
 
 export interface XRateLimitInfo {
@@ -71,6 +88,126 @@ export interface XTimelineResult {
   rateLimit: XRateLimitInfo;
 }
 
+export interface XSearchPageResult {
+  posts: readonly XRawTweet[];
+  newestId: string | null;
+  nextToken: string | null;
+  resultCount: number;
+  rateLimit: XRateLimitInfo;
+}
+
+export interface XPostLookupResult {
+  post: XRawTweet | null;
+  author?: XResolvedUser;
+  rateLimit: XRateLimitInfo;
+}
+
+export class XReadBudgetTracker {
+  readonly maxPostsPerDay: number;
+  #utcDay: string;
+  #postsReturnedBeforeFilter = 0;
+
+  constructor(maxPostsPerDay: number, now = new Date()) {
+    if (!Number.isInteger(maxPostsPerDay) || maxPostsPerDay < 1) {
+      throw new TypeError('maxPostsPerDay must be a positive integer');
+    }
+    this.maxPostsPerDay = maxPostsPerDay;
+    this.#utcDay = now.toISOString().slice(0, 10);
+  }
+
+  get postsReturnedBeforeFilter(): number {
+    return this.#postsReturnedBeforeFilter;
+  }
+
+  resetIfNewUtcDay(now = new Date()): void {
+    const day = now.toISOString().slice(0, 10);
+    if (day !== this.#utcDay) {
+      this.#utcDay = day;
+      this.#postsReturnedBeforeFilter = 0;
+    }
+  }
+
+  canRead(minNeeded = 1, now = new Date()): boolean {
+    this.resetIfNewUtcDay(now);
+    return this.#postsReturnedBeforeFilter + minNeeded <= this.maxPostsPerDay;
+  }
+
+  remainingBudget(now = new Date()): number {
+    this.resetIfNewUtcDay(now);
+    return Math.max(0, this.maxPostsPerDay - this.#postsReturnedBeforeFilter);
+  }
+
+  consume(count: number, now = new Date()): void {
+    this.resetIfNewUtcDay(now);
+    if (!Number.isInteger(count) || count < 0) {
+      throw new TypeError('count must be a non-negative integer');
+    }
+    this.#postsReturnedBeforeFilter += count;
+  }
+}
+
+export function buildXRecentSearchQuery(
+  handle: string,
+  terms: readonly string[] = DEFAULT_X_SEARCH_TERMS,
+): string {
+  const cleanHandle = normalizeXHandle(handle, 'handle');
+  const prefix = `from:${cleanHandle} -is:retweet`;
+  const formattedTerms = terms
+    .map((term) => term.trim())
+    .filter((term) => term.length > 0)
+    .map((term) => (/\s/.test(term) && !term.startsWith('"') ? `"${term}"` : term));
+
+  if (formattedTerms.length === 0) {
+    return prefix;
+  }
+
+  const maxQueryLength = 512;
+  const open = `${prefix} (`;
+  let body = '';
+  for (const term of formattedTerms) {
+    const candidate = body.length === 0 ? term : `${body} OR ${term}`;
+    if (open.length + candidate.length + 1 > maxQueryLength) {
+      break;
+    }
+    body = candidate;
+  }
+  return body.length === 0 ? prefix : `${open}${body})`;
+}
+
+export function parseXPostUrl(rawUrl: string): { postId: string; handle?: string } {
+  const trimmed = readNonEmptyString(rawUrl, 'url').trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new TypeError('X post URL must be a valid URL');
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (
+    hostname !== 'x.com' &&
+    hostname !== 'www.x.com' &&
+    hostname !== 'twitter.com' &&
+    hostname !== 'www.twitter.com' &&
+    hostname !== 'mobile.twitter.com' &&
+    hostname !== 'mobile.x.com'
+  ) {
+    throw new TypeError('X post URL must use x.com or twitter.com');
+  }
+  const userMatch = /^\/([A-Za-z0-9_]{1,15})\/status\/([1-9]\d{0,24})(?:\/.*)?$/.exec(
+    parsed.pathname,
+  );
+  if (userMatch !== null) {
+    const handle = normalizeXHandle(userMatch[1], 'handle');
+    const postId = readStableXUserId(userMatch[2], 'postId');
+    return { postId, handle };
+  }
+  const webMatch = /^\/i\/web\/status\/([1-9]\d{0,24})(?:\/.*)?$/.exec(parsed.pathname);
+  if (webMatch !== null) {
+    return { postId: readStableXUserId(webMatch[1], 'postId') };
+  }
+  throw new TypeError('X post URL must match https://x.com/<handle>/status/<postId>');
+}
+
 export interface XSmokeTestResult {
   handle: string;
   authorId: string;
@@ -93,6 +230,7 @@ export interface XTimelineIngestOptions {
   posts: readonly XRawTweet[];
   source: XProfileSource;
   observedAt: string;
+  provenance?: EventIntakeProvenance;
   verifiedPrimaryDomains?: readonly string[];
   defaultAsset?: EventAssetRef;
   directPurchaseNetwork?: string;
@@ -133,8 +271,12 @@ export function createXApiClient(options: XApiClientOptions) {
   const baseUrl = (options.baseUrl ?? 'https://api.x.com').replace(/\/+$/, '');
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
-  async function requestJson(pathWithQuery: string): Promise<{
+  async function requestJson(
+    pathWithQuery: string,
+    requestOptions: { allow404?: boolean } = {},
+  ): Promise<{
     body: unknown;
+    notFound: boolean;
     rateLimit: XRateLimitInfo;
   }> {
     let response: Response | undefined;
@@ -156,12 +298,15 @@ export function createXApiClient(options: XApiClientOptions) {
     }
 
     const rateLimit = parseXRateLimitHeaders(response.headers);
+    if (requestOptions.allow404 === true && response.status === 404) {
+      return { body: null, notFound: true, rateLimit };
+    }
     if (!response.ok) {
       const text = redactToken(await response.text(), bearerToken).slice(0, 300);
       throw new Error(`X API HTTP ${String(response.status)}: ${text}`);
     }
 
-    return { body: (await response.json()) as unknown, rateLimit };
+    return { body: (await response.json()) as unknown, notFound: false, rateLimit };
   }
 
   return {
@@ -211,6 +356,92 @@ export function createXApiClient(options: XApiClientOptions) {
           : posts[0]?.id ?? null;
 
       return { posts, newestId, rateLimit };
+    },
+
+    async searchRecentPosts(params: {
+      query: string;
+      sinceId?: string;
+      startTime?: string;
+      nextToken?: string;
+      maxResults?: number;
+    }): Promise<XSearchPageResult> {
+      const searchQuery = readNonEmptyString(params.query, 'params.query').trim();
+      const maxResults = Math.min(100, Math.max(10, params.maxResults ?? 25));
+      const query = new URLSearchParams({
+        query: searchQuery,
+        'tweet.fields': 'created_at,author_id,referenced_tweets,entities',
+        max_results: String(maxResults),
+      });
+      if (params.sinceId !== undefined && params.sinceId.length > 0) {
+        query.set('since_id', params.sinceId);
+      } else if (params.startTime !== undefined && params.startTime.length > 0) {
+        query.set('start_time', readIsoUtcTimestamp(params.startTime, 'params.startTime'));
+      }
+      if (params.nextToken !== undefined && params.nextToken.length > 0) {
+        query.set('next_token', params.nextToken);
+      }
+
+      const { body, rateLimit } = await requestJson(`/2/tweets/search/recent?${query.toString()}`);
+      const parsed = body as {
+        data?: XRawTweet[];
+        meta?: { newest_id?: string; next_token?: string; result_count?: number };
+      };
+      const posts = Array.isArray(parsed.data) ? parsed.data : [];
+      const newestId =
+        typeof parsed.meta?.newest_id === 'string'
+          ? parsed.meta.newest_id
+          : posts[0]?.id ?? null;
+      const nextToken =
+        typeof parsed.meta?.next_token === 'string' && parsed.meta.next_token.length > 0
+          ? parsed.meta.next_token
+          : null;
+      const resultCount =
+        typeof parsed.meta?.result_count === 'number' ? parsed.meta.result_count : posts.length;
+
+      return { posts, newestId, nextToken, resultCount, rateLimit };
+    },
+
+    async fetchPostById(postId: string): Promise<XPostLookupResult> {
+      const stablePostId = readStableXUserId(postId, 'postId');
+      const query = new URLSearchParams({
+        'tweet.fields': 'created_at,author_id,referenced_tweets,entities',
+        expansions: 'author_id',
+        'user.fields': 'id,username,name',
+      });
+      const { body, notFound, rateLimit } = await requestJson(
+        `/2/tweets/${encodeURIComponent(stablePostId)}?${query.toString()}`,
+        { allow404: true },
+      );
+      if (notFound || body === null) {
+        return { post: null, rateLimit };
+      }
+      const parsed = body as {
+        data?: XRawTweet;
+        includes?: { users?: { id?: unknown; username?: unknown; name?: unknown }[] };
+      };
+      if (parsed.data === undefined || typeof parsed.data.id !== 'string') {
+        return { post: null, rateLimit };
+      }
+      const authorEntry = parsed.includes?.users?.find((entry) => entry.id === parsed.data?.author_id);
+      let author: XResolvedUser | undefined;
+      if (
+        authorEntry !== undefined &&
+        typeof authorEntry.id === 'string' &&
+        typeof authorEntry.username === 'string'
+      ) {
+        author = {
+          id: readStableXUserId(authorEntry.id, 'user.id'),
+          username: normalizeXHandle(authorEntry.username, 'user.username'),
+          ...(typeof authorEntry.name === 'string' && authorEntry.name.trim().length > 0
+            ? { name: authorEntry.name.trim() }
+            : {}),
+        };
+      }
+      return {
+        post: parsed.data,
+        ...(author === undefined ? {} : { author }),
+        rateLimit,
+      };
     },
   };
 }
@@ -403,6 +634,24 @@ export function ingestXTimelinePosts(options: XTimelineIngestOptions): XTimeline
       );
     }
 
+    const resolvePostAsset = (text: string): EventAssetRef => {
+      if (options.defaultAsset !== undefined) {
+        return options.defaultAsset;
+      }
+      const upper = text.toUpperCase();
+      if (/\bSAUCE\b|\bSAUCERSWAP\b/.test(upper)) {
+        return { symbol: 'SAUCE', network: 'hedera-testnet', decimals: 6 };
+      }
+      if (/\bWETH\b|\bETH\b|\bETHEREUM\b/.test(upper)) {
+        return { symbol: 'ETH', network: 'ethereum-mainnet', decimals: 18 };
+      }
+      if (/\bUSDC\b/.test(upper)) {
+        return { symbol: 'USDC', network: directPurchaseNetwork, decimals: 6 };
+      }
+      return defaultAsset;
+    };
+
+    const resolvedAsset = resolvePostAsset(post.text);
     const primaryUrl = extractPrimaryAnnouncementUrl(post, verifiedDomains);
     const dedupKey = buildProviderDeduplicationKey('x_timeline', post.id);
 
@@ -416,10 +665,11 @@ export function ingestXTimelinePosts(options: XTimelineIngestOptions): XTimeline
           deduplicationKey: dedupKey,
           kind: 'official_announcement',
           validationOutcome: 'verified_announcement',
-          asset: defaultAsset,
+          asset: resolvedAsset,
           publishedAt,
           observedAt,
           summary: post.text.slice(0, 280),
+          ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
           evidence: {
             kind: 'primary_source',
             url: primaryUrl,
@@ -444,10 +694,11 @@ export function ingestXTimelinePosts(options: XTimelineIngestOptions): XTimeline
         deduplicationKey: dedupKey,
         kind: 'unsupported_claim',
         validationOutcome: 'unsupported_claim',
-        asset: defaultAsset,
+        asset: resolvedAsset,
         publishedAt,
         observedAt,
         summary: post.text.slice(0, 280),
+        ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
         evidence: {
           kind: 'unverified_claim',
           url: permalink,

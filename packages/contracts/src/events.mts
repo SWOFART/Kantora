@@ -25,6 +25,8 @@ export const tradingEligibleOutcomes: readonly EventValidationOutcome[] = [
   'confirmed_wallet_swap',
 ];
 
+export type EventIntakeProvenance = 'poller' | 'x_recent_search' | 'manual_import';
+
 export interface EventAssetRef {
   symbol: string;
   network?: string;
@@ -48,6 +50,7 @@ export interface EventBase {
   observedAt: string;
   summary: string;
   validationOutcome: EventValidationOutcome;
+  provenance?: EventIntakeProvenance;
 }
 
 export interface OfficialAnnouncementEvidence {
@@ -114,7 +117,7 @@ export interface UnsupportedClaimEvidence {
   kind: 'unverified_claim';
   url: string;
   permalink: string;
-  provider: 'coindesk_rss' | 'x_timeline' | 'official_feed' | 'onchain_monitor';
+  provider: 'coindesk_rss' | 'x_timeline' | 'official_feed' | 'onchain_monitor' | 'manual_import';
   providerEventId: string;
   authorId?: string;
   reason: string;
@@ -232,6 +235,17 @@ export function parseKantoraEvent(input: unknown): KantoraEvent {
   const observedAt = readIsoUtcTimestamp(raw.observedAt, 'event.observedAt');
   const summary = readNonEmptyString(raw.summary, 'event.summary');
   const evidenceRaw = readObject(raw.evidence, 'event.evidence');
+  let provenance: EventIntakeProvenance | undefined;
+  if (raw.provenance !== undefined) {
+    if (
+      raw.provenance !== 'poller' &&
+      raw.provenance !== 'x_recent_search' &&
+      raw.provenance !== 'manual_import'
+    ) {
+      throw new TypeError('event.provenance must be "poller", "x_recent_search", or "manual_import"');
+    }
+    provenance = raw.provenance;
+  }
 
   if (raw.kind === 'official_announcement') {
     if (raw.validationOutcome !== 'verified_announcement') {
@@ -273,6 +287,7 @@ export function parseKantoraEvent(input: unknown): KantoraEvent {
       publishedAt,
       observedAt,
       summary,
+      ...(provenance === undefined ? {} : { provenance }),
       kind: 'official_announcement',
       validationOutcome: 'verified_announcement',
       evidence: {
@@ -315,6 +330,7 @@ export function parseKantoraEvent(input: unknown): KantoraEvent {
       publishedAt,
       observedAt,
       summary,
+      ...(provenance === undefined ? {} : { provenance }),
       kind: 'wallet_swap',
       validationOutcome: 'confirmed_wallet_swap',
       evidence: {
@@ -369,6 +385,7 @@ export function parseKantoraEvent(input: unknown): KantoraEvent {
       publishedAt,
       observedAt,
       summary,
+      ...(provenance === undefined ? {} : { provenance }),
       kind: 'wallet_transfer',
       validationOutcome: 'ordinary_transfer',
       evidence: {
@@ -411,7 +428,8 @@ export function parseKantoraEvent(input: unknown): KantoraEvent {
       provider !== 'coindesk_rss' &&
       provider !== 'x_timeline' &&
       provider !== 'official_feed' &&
-      provider !== 'onchain_monitor'
+      provider !== 'onchain_monitor' &&
+      provider !== 'manual_import'
     ) {
       throw new TypeError('unsupported_claim.evidence.provider is invalid');
     }
@@ -429,6 +447,7 @@ export function parseKantoraEvent(input: unknown): KantoraEvent {
       publishedAt,
       observedAt,
       summary,
+      ...(provenance === undefined ? {} : { provenance }),
       kind: 'unsupported_claim',
       validationOutcome: 'unsupported_claim',
       evidence: {

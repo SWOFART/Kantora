@@ -4,7 +4,12 @@ import {
   parseHederaDeploymentManifest,
   type HederaDeploymentManifest,
 } from '@kantora/contracts/deployment-manifest';
+import {
+  DEFAULT_ETHEREUM_MAINNET_POOLS,
+  DEFAULT_ETHEREUM_MAINNET_RPC_URL,
+} from './ingestion/ethereum-client.mts';
 import type { SupportedPoolConfig } from './ingestion/wallet-activity.mts';
+import { DEFAULT_X_SEARCH_TERMS } from './ingestion/x-client.mts';
 import {
   DEFAULT_RHIZO_ENDPOINT_URL,
   DEFAULT_RHIZO_MODEL,
@@ -28,7 +33,12 @@ export interface ServerConfig {
   coinDeskRssUrl: string;
   hederaWatchAccountId: string | null;
   xBearerToken?: string;
+  xSearchTerms: readonly string[];
+  xPriorityHandles: readonly string[];
+  xMaxReadPostsPerDay: number;
   supportedHederaPools: readonly SupportedPoolConfig[];
+  ethereumMainnetRpcUrl: string;
+  supportedEthereumPools: readonly SupportedPoolConfig[];
   operatorPaused: boolean;
   ownerApiToken?: string;
   manifestPath: string;
@@ -105,10 +115,34 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     process.env.COINDESK_RSS_URL?.trim() || 'https://www.coindesk.com/arc/outboundfeeds/rss/';
   const hederaWatchAccountId = process.env.HEDERA_WATCH_ACCOUNT_ID?.trim() || null;
   const xBearerToken = readOptionalEnv('X_BEARER_TOKEN');
+  const xSearchTermsRaw = readOptionalEnv('X_SEARCH_TERMS');
+  const xSearchTerms =
+    xSearchTermsRaw === undefined
+      ? DEFAULT_X_SEARCH_TERMS
+      : xSearchTermsRaw
+          .split(',')
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0);
+  const xPriorityHandlesRaw = readOptionalEnv('X_PRIORITY_HANDLES');
+  const xPriorityHandles =
+    xPriorityHandlesRaw === undefined
+      ? []
+      : xPriorityHandlesRaw
+          .split(',')
+          .map((item) => item.trim().replace(/^@/, '').toLowerCase())
+          .filter((item) => item.length > 0);
+  const xMaxReadPostsPerDay = readIntEnv('X_MAX_READ_POSTS_PER_DAY', 500, 1, 1_000_000);
   const tradingPath = readOptionalEnv('KANTORA_TRADER_CONFIG_PATH');
   const supportedPoolsRaw = readOptionalEnv('SUPPORTED_HEDERA_POOLS_JSON');
   const supportedHederaPools =
     supportedPoolsRaw === undefined ? [] : parseSupportedPoolsJson(supportedPoolsRaw);
+  const ethereumMainnetRpcUrl =
+    readOptionalEnv('ETHEREUM_MAINNET_RPC_URL') ?? DEFAULT_ETHEREUM_MAINNET_RPC_URL;
+  const supportedEthPoolsRaw = readOptionalEnv('SUPPORTED_ETHEREUM_POOLS_JSON');
+  const supportedEthereumPools =
+    supportedEthPoolsRaw === undefined
+      ? DEFAULT_ETHEREUM_MAINNET_POOLS
+      : parseSupportedPoolsJson(supportedEthPoolsRaw);
   const operatorPaused = readBoolEnv('OPERATOR_PAUSED', false);
   const ownerApiToken = readOptionalEnv('KANTORA_OWNER_API_TOKEN');
   const manifestRel =
@@ -213,7 +247,12 @@ export function loadServerConfig(repoRoot: string): ServerConfig {
     coinDeskRssUrl,
     hederaWatchAccountId,
     ...(xBearerToken === undefined ? {} : { xBearerToken }),
+    xSearchTerms,
+    xPriorityHandles,
+    xMaxReadPostsPerDay,
     supportedHederaPools,
+    ethereumMainnetRpcUrl,
+    supportedEthereumPools,
     operatorPaused,
     ...(ownerApiToken === undefined ? {} : { ownerApiToken }),
     manifestPath,

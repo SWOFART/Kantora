@@ -29,7 +29,11 @@ import {
   type SupportedPoolConfig,
 } from './wallet-activity.mts';
 import {
+  buildXRecentSearchQuery,
   ingestXTimelinePosts,
+  X_RECENT_SEARCH_WINDOW_MS,
+  XReadBudgetTracker,
+  type XSearchPageResult,
   type XTimelineResult,
 } from './x-client.mts';
 
@@ -78,6 +82,8 @@ export interface SourcePollOutcome {
   ok: boolean;
   persisted?: PersistBatchResult;
   directTokenPosts?: readonly DirectXTokenPost[];
+  postsReturnedBeforeFilter?: number;
+  searchWindowGap?: boolean;
   errorMessage?: string;
 }
 
@@ -328,6 +334,7 @@ export async function pollCoinDeskRssSource(options: {
       sourceId: options.source.id,
       dataSource: options.source.dataSource,
       observedAt: nowIso,
+      provider: options.source.provider,
       ...(options.resolveAsset === undefined ? {} : { resolveAsset: options.resolveAsset }),
     });
     const persisted = await options.store.persistEventsWithCursor({
@@ -495,6 +502,140 @@ export async function pollXProfileSource(options: {
       errorMessage,
     });
     return { sourceId: options.source.id, ok: false, errorMessage };
+  }
+}
+
+export async function pollXRecentSearchSource(options: {
+  source: XProfileSource;
+  store: DurableIngestionStore;
+  searchRecent: (params: {
+    query: string;
+    sinceId?: string;
+    startTime?: string;
+    nextToken?: string;
+    maxResults?: number;
+  }) => Promise<XSearchPageResult>;
+  searchTerms?: readonly string[];
+  budgetTracker?: XReadBudgetTracker;
+  maxPages?: number;
+  maxResultsPerPage?: number;
+  observedAt?: string;
+  verifiedPrimaryDomains?: readonly string[];
+  defaultAsset?: EventAssetRef;
+  directPurchaseNetwork?: string;
+}): Promise<SourcePollOutcome> {
+  const nowIso =
+    options.observedAt === undefined
+      ? new Date().toISOString()
+      : readIsoUtcTimestamp(options.observedAt, 'options.observedAt');
+  const nowMs = Date.parse(nowIso);
+  const nowDate = new Date(nowMs);
+  let postsReturnedBeforeFilter = 0;
+
+  try {
+    const health = await options.store.getSourceHealth(options.source.id);
+    const previousCursor = health?.cursor ?? (await options.store.getCursor(options.source.id));
+    const hasWindowGap =
+      health?.lastSuccessAt !== undefined &&
+      health.lastSuccessAt !== null &&
+      nowMs - Date.parse(health.lastSuccessAt) > X_RECENT_SEARCH_WINDOW_MS;
+
+    const query = buildXRecentSearchQuery(options.source.handle, options.searchTerms);
+    const startTime = hasWindowGap
+      ? new Date(nowMs - X_RECENT_SEARCH_WINDOW_MS + 60_000).toISOString()
+      : undefined;
+    const sinceId = !hasWindowGap && previousCursor !== null ? previousCursor : undefined;
+
+    const maxPages = Math.max(1, options.maxPages ?? 10);
+    const allPosts = [];
+    let highestId = previousCursor;
+    let nextToken: string | undefined;
+    let pageCount = 0;
+
+    do {
+      if (options.budgetTracker !== undefined && !options.budgetTracker.canRead(1, nowDate)) {
+        throw new Error(
+          `X read spend limit reached (${String(options.budgetTracker.postsReturnedBeforeFilter)}/${String(options.budgetTracker.maxPostsPerDay)} posts read today)`,
+        );
+      }
+
+      const page = await options.searchRecent({
+        query,
+        ...(sinceId === undefined ? {} : { sinceId }),
+        ...(startTime === undefined ? {} : { startTime }),
+        ...(nextToken === undefined ? {} : { nextToken }),
+        ...(options.maxResultsPerPage === undefined ? {} : { maxResults: options.maxResultsPerPage }),
+      });
+
+      const returnedCount = page.posts.length;
+      postsReturnedBeforeFilter += returnedCount;
+      options.budgetTracker?.consume(returnedCount, nowDate);
+
+      for (const post of page.posts) {
+        allPosts.push(post);
+        if (highestId === null || BigInt(post.id) > BigInt(highestId)) {
+          highestId = post.id;
+        }
+      }
+      if (page.newestId !== null && (highestId === null || BigInt(page.newestId) > BigInt(highestId))) {
+        highestId = page.newestId;
+      }
+
+      nextToken = page.nextToken ?? undefined;
+      pageCount += 1;
+    } while (nextToken !== undefined && pageCount < maxPages);
+
+    const ingested = ingestXTimelinePosts({
+      posts: allPosts,
+      source: options.source,
+      observedAt: nowIso,
+      provenance: 'x_recent_search',
+      ...(options.verifiedPrimaryDomains === undefined
+        ? {}
+        : { verifiedPrimaryDomains: options.verifiedPrimaryDomains }),
+      ...(options.defaultAsset === undefined ? {} : { defaultAsset: options.defaultAsset }),
+      ...(options.directPurchaseNetwork === undefined
+        ? {}
+        : { directPurchaseNetwork: options.directPurchaseNetwork }),
+    });
+
+    if (hasWindowGap) {
+      await options.store.recordSourceFailure({
+        sourceId: options.source.id,
+        failedAt: nowIso,
+        errorMessage: 'Search window gap: outage exceeded 7-day X Recent Search window',
+      });
+    }
+
+    const persisted = await options.store.persistEventsWithCursor({
+      sourceId: options.source.id,
+      cursor: highestId ?? ingested.cursor ?? previousCursor,
+      events: ingested.events,
+      directTokenPosts: ingested.directTokenPosts,
+      completedAt: nowIso,
+    });
+
+    return {
+      sourceId: options.source.id,
+      ok: true,
+      persisted,
+      directTokenPosts: ingested.directTokenPosts,
+      postsReturnedBeforeFilter,
+      ...(hasWindowGap ? { searchWindowGap: true } : {}),
+    };
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : 'X recent search polling failed';
+    await options.store.recordSourceFailure({
+      sourceId: options.source.id,
+      failedAt: nowIso,
+      errorMessage,
+    });
+    return {
+      sourceId: options.source.id,
+      ok: false,
+      ...(postsReturnedBeforeFilter > 0 ? { postsReturnedBeforeFilter } : {}),
+      errorMessage,
+    };
   }
 }
 

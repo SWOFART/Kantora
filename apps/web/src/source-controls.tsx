@@ -845,3 +845,290 @@ export function LinkAttributionPanel({
     </section>
   )
 }
+
+interface ManualImportResponse {
+  event?: {
+    id: string
+    kind?: string
+    validationOutcome?: string
+    provenance?: string
+    summary?: string
+  }
+  deduplicated?: boolean
+}
+
+function outcomeLabel(outcome?: string): string {
+  if (outcome === 'verified_announcement') return 'Verified announcement'
+  if (outcome === 'confirmed_wallet_swap') return 'Confirmed wallet swap'
+  if (outcome === 'ordinary_transfer') return 'Ordinary transfer'
+  if (outcome === 'unsupported_claim') return 'Unverified claim'
+  return outcome ?? 'Imported event'
+}
+
+export function ManualImportPanel({
+  ownerToken,
+  onImported,
+}: {
+  ownerToken: string
+  onImported: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [kind, setKind] = useState<'x_post' | 'transaction' | 'unverified_text'>('x_post')
+  const [postUrl, setPostUrl] = useState('')
+  const [network, setNetwork] = useState<'hedera-testnet' | 'ethereum-mainnet' | 'hedera-mainnet'>(
+    'hedera-testnet',
+  )
+  const [txHash, setTxHash] = useState('')
+  const [walletAddress, setWalletAddress] = useState('')
+  const [noteText, setNoteText] = useState('')
+  const [noteUrl, setNoteUrl] = useState('')
+  const [assetSymbol, setAssetSymbol] = useState('HBAR')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState<ManualImportResponse | undefined>()
+
+  if (!ownerToken) {
+    return null
+  }
+
+  async function submit(event: SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending) return
+
+    let payload: Record<string, unknown>
+    if (kind === 'x_post') {
+      payload = { kind: 'x_post', url: postUrl.trim() }
+    } else if (kind === 'transaction') {
+      payload = {
+        kind: 'transaction',
+        network,
+        txHash: txHash.trim(),
+        ...(walletAddress.trim() ? { walletAddress: walletAddress.trim() } : {}),
+      }
+    } else {
+      payload = {
+        kind: 'unverified_text',
+        text: noteText.trim(),
+        assetSymbol: assetSymbol.trim() || 'HBAR',
+        ...(noteUrl.trim() ? { url: noteUrl.trim() } : {}),
+      }
+    }
+
+    setPending(true)
+    setError('')
+    try {
+      const response = await fetch('/api/sources/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + ownerToken,
+        },
+        redirect: 'error',
+        body: JSON.stringify(payload),
+      })
+      if (response.status === 401 || response.status === 403) {
+        setError('Owner access required. Check your token and try again.')
+        return
+      }
+      const body: unknown = await response.json().catch(() => null)
+      if (!response.ok) {
+        setError(readErrorMessage(body, 'Could not import record.'))
+        return
+      }
+      if (typeof body === 'object' && body !== null) {
+        setResult(body)
+      }
+      setPostUrl('')
+      setTxHash('')
+      setNoteText('')
+      setNoteUrl('')
+      onImported()
+    } catch {
+      setError('Could not reach the server.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <section className="source-setup" aria-label="Manual import">
+      <div className="source-setup-bar">
+        <span>Import single post, transaction, or manual note</span>
+        <button
+          type="button"
+          className="plain-button source-add"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen((prev) => !prev)
+            setError('')
+          }}
+        >
+          {open ? 'Cancel' : 'Manual import'}
+        </button>
+      </div>
+      {open && (
+        <div className="setup-panel">
+          <form
+            className="setup-form"
+            onSubmit={(event) => {
+              void submit(event)
+            }}
+          >
+            <label>
+              Record type
+              <select
+                value={kind}
+                onChange={(event) => {
+                  const val = event.target.value
+                  setKind(
+                    val === 'transaction'
+                      ? 'transaction'
+                      : val === 'unverified_text'
+                        ? 'unverified_text'
+                        : 'x_post',
+                  )
+                  setError('')
+                }}
+              >
+                <option value="x_post">X post URL</option>
+                <option value="transaction">Transaction hash</option>
+                <option value="unverified_text">Unverified manual note</option>
+              </select>
+            </label>
+
+            {kind === 'x_post' && (
+              <label>
+                X post URL
+                <input
+                  type="url"
+                  value={postUrl}
+                  onChange={(event) => {
+                    setPostUrl(event.target.value)
+                  }}
+                  placeholder="https://x.com/handle/status/123456789"
+                  required
+                />
+              </label>
+            )}
+
+            {kind === 'transaction' && (
+              <>
+                <label>
+                  Network
+                  <select
+                    value={network}
+                    onChange={(event) => {
+                      const val = event.target.value
+                      setNetwork(
+                        val === 'ethereum-mainnet'
+                          ? 'ethereum-mainnet'
+                          : val === 'hedera-mainnet'
+                            ? 'hedera-mainnet'
+                            : 'hedera-testnet',
+                      )
+                    }}
+                  >
+                    <option value="hedera-testnet">Hedera Testnet</option>
+                    <option value="ethereum-mainnet">Ethereum Mainnet</option>
+                    <option value="hedera-mainnet">Hedera Mainnet</option>
+                  </select>
+                </label>
+                <label>
+                  Transaction ID or hash
+                  <input
+                    value={txHash}
+                    onChange={(event) => {
+                      setTxHash(event.target.value)
+                    }}
+                    placeholder="0x… or 0.0.12345@1796…"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    required
+                  />
+                </label>
+                <label>
+                  Observed wallet address (optional if already watched)
+                  <input
+                    value={walletAddress}
+                    onChange={(event) => {
+                      setWalletAddress(event.target.value)
+                    }}
+                    placeholder="0.0.123456 or 0x…"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                </label>
+              </>
+            )}
+
+            {kind === 'unverified_text' && (
+              <>
+                <label>
+                  Observation note (kept unverified in Research)
+                  <textarea
+                    rows={3}
+                    value={noteText}
+                    onChange={(event) => {
+                      setNoteText(event.target.value)
+                    }}
+                    placeholder="Manual note without primary source or on-chain proof…"
+                    required
+                  />
+                </label>
+                <div className="inline-row">
+                  <label>
+                    Asset symbol
+                    <input
+                      value={assetSymbol}
+                      onChange={(event) => {
+                        setAssetSymbol(event.target.value)
+                      }}
+                      placeholder="HBAR"
+                    />
+                  </label>
+                  <label>
+                    Reference URL (optional)
+                    <input
+                      type="url"
+                      value={noteUrl}
+                      onChange={(event) => {
+                        setNoteUrl(event.target.value)
+                      }}
+                      placeholder="https://…"
+                    />
+                  </label>
+                </div>
+              </>
+            )}
+
+            {pending && <WaitProgress label="Importing record…" />}
+            {error && (
+              <p className="setup-error" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="setup-actions">
+              <button className="solid-button" type="submit" disabled={pending}>
+                {pending ? 'Importing…' : 'Import record'}
+              </button>
+            </div>
+          </form>
+
+          {result?.event && (
+            <div className="import-result" role="status">
+              <p>
+                <strong>{result.deduplicated ? 'Existing event opened' : 'Imported'}</strong> ·{' '}
+                {outcomeLabel(result.event.validationOutcome)}{' '}
+                · <a href={'#/events/' + encodeURIComponent(result.event.id)}>Open in Activity</a>
+              </p>
+              {result.event.summary && <p className="policy-muted">{result.event.summary}</p>}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
