@@ -3,6 +3,14 @@ import { createRoot } from 'react-dom/client'
 import { ArrowLeft, ArrowUpRight, AtSign, Newspaper, Plus, Wallet } from 'lucide-react'
 import { Empty, Expandable, PrimaryNav, Tabs, Timeline, TimelineItem } from './ui-primitives'
 import { coindeskFeed, SourceSetup, sourceSetup } from './source-setup'
+import {
+  DirectXPolicyPanel,
+  LinkAttributionPanel,
+  OwnerBar,
+  SourceOwnerControls,
+  type ManagedSource,
+} from './source-controls'
+import { AgentsView } from './agents-view'
 import { WaitProgress } from './progress'
 import './live.css'
 import './photo-preview.css'
@@ -47,9 +55,25 @@ type EventRead = {
   id: string; sourceId: string; observedAt: string; evidenceUrl: string; eligibleForDecision?: boolean
 }
 type Decision = {id: string; eventId: string; status: string; action?: string; reason?: {code: string}}
-type Source = {id: string; kind: string; label?: string; authorId?: string; handle?: string; network?: string; address?: string; feedUrl?: string}
+type Source = ManagedSource
 type SourceHealth = {sourceId: string; freshness: string; lastErrorMessage?: string}
-type Health = {worker: {modules: {research: {details: {xTimelineConfigured?: boolean; supportedPoolsCount?: number}}}}}
+type AttributionLink = {
+  id: string
+  xSourceId: string
+  walletSourceId: string
+  verificationStatus: string
+  provenance: { kind: string; source: string; recordedAt: string; evidenceUrl?: string }
+}
+type Health = {
+  status?: string
+  worker: {
+    running?: boolean
+    paused?: boolean
+    lastSuccessfulCycleAt?: string | null
+    modules?: {research?: {details?: {xTimelineConfigured?: boolean; supportedPoolsCount?: number}}}
+  }
+  ingestion?: {summary: {total: number; healthy: number; stale: number; degraded: number}}
+}
 type Quote = {network: string; amountInBaseUnits: string; amountOutBaseUnits: string}
 type Quotes = {reference: Quote; saucerSwap: Quote}
 type Evidence = {
@@ -122,6 +146,21 @@ function Fields({items}: {items: [string, ReactNode][]}) {
   return <dl>{items.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
 }
 
+function SystemStatusStrip({health}: {health?: Health}) {
+  if (!health) return null
+  const workerState = health.worker.paused ? 'Worker paused' : health.worker.running ? 'Worker running' : 'Worker stopped'
+  const lastCycle = health.worker.lastSuccessfulCycleAt ? `Last cycle ${date(health.worker.lastSuccessfulCycleAt)}` : 'Awaiting first cycle'
+  const summary = health.ingestion?.summary
+  const sourcesText = summary
+    ? `${String(summary.healthy)}/${String(summary.total)} sources healthy${summary.stale > 0 ? ` · ${String(summary.stale)} stale` : ''}${summary.degraded > 0 ? ` · ${String(summary.degraded)} degraded` : ''}`
+    : undefined
+  return <p className="status-strip" role="status">
+    <span>{workerState}</span>
+    <span> · {lastCycle}</span>
+    {sourcesText && <span> · {sourcesText}</span>}
+  </p>
+}
+
 function eventTitle(event: EventRead, source?: Source) {
   try {
     const url = new URL(event.evidenceUrl)
@@ -135,14 +174,23 @@ function eventTitle(event: EventRead, source?: Source) {
   }
 }
 
-function Watch({group}: {group?: Group}) {
+function Watch({
+  group,
+  ownerToken,
+  onSetToken,
+}: {
+  group?: Group
+  ownerToken: string
+  onSetToken: (next: string) => void
+}) {
   const [adding, setAdding] = useState(false)
   const launch = useRef<HTMLButtonElement>(null)
   const [revision, setRevision] = useState(0)
   const sources = useAPI<{sources: Source[]}>('/sources', revision)
-  const health = useAPI<Health>('/health')
+  const links = useAPI<{links: AttributionLink[]}>('/sources/links', revision)
+  const health = useAPI<Health>('/health', revision)
   const details = useAPI<{sources: SourceHealth[]}>('/sources/health', revision)
-  const research = health.data?.worker.modules.research.details
+  const research = health.data?.worker.modules?.research?.details
   const getSources = (key: Group) => sources.data?.sources.filter(source => source.kind === groups[key].kind) ?? []
   const poolCount = research?.supportedPoolsCount
   const counts = (key: Group) => {
@@ -150,6 +198,11 @@ function Watch({group}: {group?: Group}) {
     if (count === undefined) return undefined
     if (count === 0) return 'None set up'
     return `${String(count)} configured`
+  }
+  const sourceLabel = (id: string) => {
+    const found = sources.data?.sources.find(item => item.id === id)
+    if (!found) return id
+    return found.label ?? found.displayName ?? (found.handle ? '@' + found.handle : found.address ?? found.id)
   }
   if (!group && referenceLayout) {
     const Layout = referenceLayout
@@ -163,23 +216,31 @@ function Watch({group}: {group?: Group}) {
       }))}/>
     </Suspense>
   }
-  if (!group) return <div className="watch-grid" aria-label="Signal sources">
-    {groupKeys.map(key => {
-      const {title, caption, icon: Icon} = groups[key]
-      const configured = counts(key)
-      const list = getSources(key)
-      return <a className="watch-card" key={key} href={'#/watch/' + key}>
-        <span className="source-icon"><Icon size={28} aria-hidden="true"/></span>
-        <span className="watch-card-copy"><strong>{title}</strong><small>{caption}</small></span>
-        <span className="watch-card-action">{list.length > 0 ? configured : sources.data ? sourceSetup[key].action : 'Open'}<ArrowUpRight size={17} aria-hidden="true"/></span>
-      </a>
-    })}
+  if (!group) return <div className="stack">
+    <SystemStatusStrip health={health.data}/>
+    <div className="watch-grid" aria-label="Signal sources">
+      {groupKeys.map(key => {
+        const {title, caption, icon: Icon} = groups[key]
+        const configured = counts(key)
+        const list = getSources(key)
+        return <a className="watch-card" key={key} href={'#/watch/' + key}>
+          <span className="source-icon"><Icon size={28} aria-hidden="true"/></span>
+          <span className="watch-card-copy"><strong>{title}</strong><small>{caption}</small></span>
+          <span className="watch-card-action">{list.length > 0 ? configured : sources.data ? sourceSetup[key].action : 'Open'}<ArrowUpRight size={17} aria-hidden="true"/></span>
+        </a>
+      })}
+    </div>
   </div>
   return <State result={sources}>{() => {
     const list = getSources(group)
+    const xSources = getSources('x')
+    const walletSources = getSources('wallets')
     const Icon = groups[group].icon
     const action = sourceSetup[group].action
+    const refresh = () => { setRevision(value => value + 1) }
     return <div className="stack">
+      <SystemStatusStrip health={health.data}/>
+      <OwnerBar ownerToken={ownerToken} onSetToken={onSetToken}/>
       {group === 'x' && research?.xTimelineConfigured === false && list.length > 0 && <Empty>X monitoring is off.</Empty>}
       <section className="source-setup">
         <div className="source-setup-bar">
@@ -193,29 +254,68 @@ function Watch({group}: {group?: Group}) {
         <div id="source-form" className="source-form-reveal" data-open={adding} inert={!adding}>
           <div className="source-form-clip">
             <SourceSetup group={group} open={adding}
+              ownerToken={ownerToken}
+              xAutoResolve={research?.xTimelineConfigured === true}
               feedAdded={list.some(source => source.feedUrl?.replace(/\/$/, '') === coindeskFeed.slice(0, -1))}
               onCancel={() => {
                 setAdding(false)
                 launch.current?.focus({preventScroll: true})
               }} onAdded={() => {
-                setRevision(value => value + 1)
+                refresh()
                 setAdding(false)
               }}/>
           </div>
         </div>
       </section>
+      {(group === 'wallets' || group === 'x') && (
+        <LinkAttributionPanel xSources={xSources} walletSources={walletSources} ownerToken={ownerToken} onLinked={refresh}/>
+      )}
       {list.map(source => {
           const state = details.data?.sources.find(item => item.sourceId === source.id)
+          const relatedLinks = links.data?.links.filter(
+            link => link.xSourceId === source.id || link.walletSourceId === source.id,
+          ) ?? []
           const fields: [string, ReactNode][] = []
-          if (source.handle) fields.push(['Account', source.handle])
+          if (source.handle) fields.push(['Account', '@' + source.handle])
+          if (source.xUserId) fields.push(['X user ID', source.xUserId])
           if (source.network) fields.push(['Blockchain', source.network === 'hedera-testnet' ? 'Hedera Testnet' : source.network])
           if (source.address) fields.push(['Address', source.address])
           if (source.feedUrl) fields.push(['Feed', <External url={source.feedUrl}>Open feed</External>])
-          if (state) fields.push(['Monitoring', state.freshness === 'fresh' ? 'Receiving updates' : state.freshness === 'stale' ? 'Updates delayed' : 'Waiting for updates'])
-          else if (details.data) fields.push(['Monitoring', group === 'x' && research?.xTimelineConfigured === false ? 'Off' : 'Waiting for first check'])
-          if (state?.freshness !== 'fresh' && state?.lastErrorMessage) fields.push(['Last error', state.lastErrorMessage])
-          return <Expandable key={source.id} title={source.label ?? source.handle ?? source.address ?? groups[group].title}>
+          if (source.enabled === false) {
+            fields.push(['Monitoring', 'Paused'])
+          } else if (state) {
+            fields.push(['Monitoring', state.freshness === 'fresh' ? 'Receiving updates' : state.freshness === 'stale' ? 'Updates delayed' : 'Waiting for updates'])
+          } else if (details.data) {
+            fields.push(['Monitoring', group === 'x' && research?.xTimelineConfigured === false ? 'Off' : 'Waiting for first check'])
+          }
+          if (source.enabled !== false && state?.freshness !== 'fresh' && state?.lastErrorMessage) {
+            fields.push(['Last error', state.lastErrorMessage])
+          }
+          relatedLinks.forEach((link, index) => {
+            const peerId = link.xSourceId === source.id ? link.walletSourceId : link.xSourceId
+            const linkLabel = relatedLinks.length > 1 ? `Linked source ${String(index + 1)}` : 'Linked source'
+            fields.push([
+              linkLabel,
+              <>
+                {sourceLabel(peerId)} · {link.verificationStatus.replaceAll('_', ' ')} ({link.provenance.source})
+                {link.provenance.evidenceUrl && (
+                  <>
+                    {' · '}
+                    <External url={link.provenance.evidenceUrl}>evidence</External>
+                  </>
+                )}
+              </>,
+            ])
+          })
+          const cardTitle =
+            (source.displayName ?? source.label ?? (source.handle ? '@' + source.handle : source.address) ?? groups[group].title) +
+            (source.enabled === false ? ' · Paused' : '')
+          return <Expandable key={source.id} title={cardTitle}>
             {fields.length > 0 ? <Fields items={fields}/> : <Empty>Source details unavailable.</Empty>}
+            {source.kind === 'x_profile' && source.xUserId && (
+              <DirectXPolicyPanel xUserId={source.xUserId} ownerToken={ownerToken} onUpdated={refresh}/>
+            )}
+            {ownerToken && <SourceOwnerControls source={source} ownerToken={ownerToken} onUpdated={refresh}/>}
           </Expandable>
         })}
       {group === 'wallets' && list.length > 0 && poolCount !== undefined && <Expandable title="DEX swap verification">
@@ -231,7 +331,9 @@ function Activity({filter}: {filter: Filter}) {
   const events = useAPI<{events: EventRead[]}>('/events')
   const decisions = useAPI<{decisions: Decision[]}>('/decisions')
   const sources = useAPI<{sources: Source[]}>('/sources')
+  const health = useAPI<Health>('/health')
   return <div className="stack">
+    <SystemStatusStrip health={health.data}/>
     <Tabs label="Activity filter" variant="segmented" items={(Object.keys(filters) as Filter[]).map(key => ({
       href: key === 'all' ? '#/activity' : '#/activity/' + key, label: filters[key], active: key === filter,
     }))}/>
@@ -356,27 +458,37 @@ function getRoute(): [string, string | undefined] {
   const [route, id] = location.hash.slice(2).split('/');
   return [route, id];
 }
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
 function App() {
   const [[route, id], setRoute] = useState(getRoute)
+  const [ownerToken, setOwnerToken] = useState('')
   useEffect(() => {
     const sync = () => { setRoute(getRoute()); }
     window.addEventListener('hashchange', sync)
     return () => { window.removeEventListener('hashchange', sync); }
   }, [])
   const isActivity = ['activity', 'events', 'decisions'].includes(route)
+  const isAgents = route === 'agents'
+  const agentEnsName = isAgents && id ? safeDecode(id) : undefined
   const group = route === 'watch' ? groupKeys.find(key => key === id) : undefined
   const detail = id && (route === 'events' || route === 'decisions')
   const filter = route === 'activity' && (id === 'review' || id === 'trades') ? id : 'all'
   const missingGridPage = gridPreview && Boolean(
-    (route && !['watch', 'activity', 'events', 'decisions'].includes(route))
+    (route && !['watch', 'activity', 'events', 'decisions', 'agents'].includes(route))
     || (route === 'watch' && id && !group)
     || (route === 'activity' && id && id !== filter),
   )
-  const watchHome = !isActivity && !group && !missingGridPage
+  const watchHome = !isActivity && !isAgents && !group && !missingGridPage
   const shaderHome = shaderPreview && watchHome
   const labHome = componentLabPreview && watchHome
   const mainClass = ['frame', photoPreview && watchHome && 'photo-home', tunedPreview && watchHome && 'tuned-home'].filter(Boolean).join(' ')
-  const title = detail ? (route === 'events' ? 'Signal' : 'Trade check') : isActivity ? 'Activity' : group ? groups[group].title : 'What we watch'
+  const title = detail ? (route === 'events' ? 'Signal' : 'Trade check') : isAgents ? 'Agents' : isActivity ? 'Activity' : group ? groups[group].title : 'What we watch'
   return <>
     <a className="skip" href="#content" onClick={event => {
       event.preventDefault()
@@ -387,15 +499,20 @@ function App() {
         ? <Suspense fallback={<img src="/mark.svg" width="36" height="36" alt=""/>}><GridMark/></Suspense>
         : <img src="/mark.svg" width="30" height="30" alt=""/>}Kantora</a>
       <PrimaryNav items={[
-        {href: '#/watch', label: 'Watch', active: !isActivity},
+        {href: '#/watch', label: 'Watch', active: !isActivity && !isAgents},
         {href: '#/activity', label: 'Activity', active: isActivity},
+        {href: '#/agents', label: 'Agents', active: isAgents},
       ]}/>
     </div></header>
     <main className={mainClass} id="content" tabIndex={-1}>
       {photoPreview && watchHome && <div className="photo-backdrop" aria-hidden="true">
         <img src="/kantora-watch-coast.webp" alt="" fetchPriority="high"/>
       </div>}
-      {(group || detail) && <a className="back" href={group ? '#/watch' : '#/activity'}><ArrowLeft size={15}/>{group ? 'Watch' : 'Activity'}</a>}
+      {(group || detail || (isAgents && agentEnsName)) && (
+        <a className="back" href={group ? '#/watch' : isAgents ? '#/agents' : '#/activity'}>
+          <ArrowLeft size={15}/>{group ? 'Watch' : isAgents ? 'Agents' : 'Activity'}
+        </a>
+      )}
       {gridPreview && watchHome && !tunedPreview && <Suspense fallback={null}><GridAtmosphere/></Suspense>}
       {tunedPreview && watchHome && shaderSetting && shaderSetting !== 'off' &&
         <Suspense fallback={null}><TuneAtmosphere defaultView={defaultView}/></Suspense>}
@@ -403,11 +520,12 @@ function App() {
       <div className="content" key={route + '/' + (id ?? '')}>
         {labHome ? <Suspense fallback={<WaitProgress label="Loading lab…"/>}><ComponentLab/></Suspense>
           : shaderHome ? <Suspense fallback={<WaitProgress label="Loading backgrounds…"/>}>
-          <ShaderLab><h1>{title}</h1><Watch/></ShaderLab>
+          <ShaderLab><h1>{title}</h1><Watch ownerToken={ownerToken} onSetToken={setOwnerToken}/></ShaderLab>
         </Suspense>
           : missingGridPage ? <Suspense fallback={<WaitProgress label="Loading…"/>}><GridNotFound/></Suspense>
           : detail ? route === 'events' ? <EventDetail id={id}/> : <DecisionDetail id={id}/>
-          : isActivity ? <Activity filter={filter}/> : <Watch group={group}/>}
+          : isAgents ? <AgentsView initialEnsName={agentEnsName}/>
+          : isActivity ? <Activity filter={filter}/> : <Watch group={group} ownerToken={ownerToken} onSetToken={setOwnerToken}/>}
       </div>
     </main>
   </>
