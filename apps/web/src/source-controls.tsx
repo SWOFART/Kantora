@@ -39,8 +39,11 @@ const utcFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC',
 })
 const localFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
   timeZoneName: 'short',
 })
 
