@@ -32,16 +32,16 @@ This document provides Person B's handoff material for the TypeScript frontend (
 
 ## Staging deployment & testnet asset references
 
-- **Public staging HTTPS URL:** `https://kantora.ikodo.dev`
-- **Public agent discovery:** `GET https://kantora.ikodo.dev/llms.txt` and `GET https://kantora.ikodo.dev/agents/research.kantora.eth`
-- **Public deployment manifest:** `GET https://kantora.ikodo.dev/manifest` (`deployments/hedera-testnet.manifest.json`, Hedera testnet chain `296`)
+- **Public staging HTTPS URL:** `https://kantora.kapustazh.dev`
+- **Public agent discovery:** `GET https://kantora.kapustazh.dev/llms.txt` and `GET https://kantora.kapustazh.dev/agents/research.kantora.eth`
+- **Public deployment manifest:** `GET https://kantora.kapustazh.dev/manifest` (`deployments/hedera-testnet.manifest.json`, Hedera testnet chain `296`)
 - **Published testnet tokens:** `WHBAR` (`0.0.15058`, 8 decimals), Circle testnet `USDC` (`0.0.429274`, 6 decimals)
 - **Admin authentication** uses a session cookie. Sign in through `/admin`, or send `POST /owner/session` with a JSON `password` and the `X-Kantora-Admin: 1` header. Send the session cookie and the same header on mutations. Public callers receive `403` on mutations. Staging rejects `dataSource: "fixture"` on `/sources/*`.
 
 ## Read-only external walkthrough (`curl`, no team credentials)
 
 ```sh
-BASE_URL="https://kantora.ikodo.dev"
+BASE_URL="https://kantora.kapustazh.dev"
 
 # 0. Run the automated read-only staging walkthrough
 node scripts/verify-staging-walkthrough.mjs "$BASE_URL"
@@ -66,6 +66,11 @@ curl -fsS "$BASE_URL/research/offers"
 curl -fsS "$BASE_URL/research/keys"
 ```
 
+### Live event examples
+
+- [Verified wallet swap](https://kantora.kapustazh.dev/events/evt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0) with `confirmed_wallet_swap`.
+- [Ordinary transfer](https://kantora.kapustazh.dev/events/evt%3Ahedera%3Alive%3A0.0.11749713-1796515933-416578255%3A0) with `ordinary_transfer`. The unverified example in the shared event fixtures is labeled `dataSource: "fixture"`.
+
 ## Independent signed-signal verification
 
 Any external reviewer or browser client can verify a signed signal without team credentials:
@@ -77,10 +82,10 @@ node scripts/verify-signal.mjs --fixture
 # Confirm the tampered copy fails with INVALID_SIGNATURE (exits 2)
 node scripts/verify-signal.mjs --tampered
 
-# Verify a live signal against the live verification key ring
-node scripts/verify-signal.mjs \
-  --signal ./signal.json \
-  --keys "$BASE_URL/research/keys"
+# Verify the archived live signal at its recorded issuance time
+curl -fsS "$BASE_URL/decisions/decision%3Alive%3Aevt%3Ahedera%3Alive%3A0.0.11749713-1796516047-974265727%3A0" | jq -e '.evidence.signal' > signal.json
+node scripts/verify-signal.mjs --signal ./signal.json --keys "$BASE_URL/research/keys" \
+  --now "$(jq -r '.payload.issuedAt' signal.json)"
 ```
 
 ## External x402 v2 buyer flow (`@x402/hedera` + Blocky402)
@@ -89,7 +94,7 @@ node scripts/verify-signal.mjs \
 
 ```sh
 # Purchase a live Research signal with an external Hedera testnet account
-KANTORA_API_URL="https://kantora.ikodo.dev" \
+KANTORA_API_URL="https://kantora.kapustazh.dev" \
 OFFER_ID="offer:<event-id>" \
 HEDERA_BUYER_ACCOUNT_ID="0.0.<buyer>" \
 HEDERA_BUYER_PRIVATE_KEY="<ecdsa-hex-or-der-key>" \
