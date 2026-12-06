@@ -541,12 +541,12 @@ function Research() {
         <Expandable key={purchase.txId} title={purchase.symbol + ' · ' + date(purchase.settledAt)}>
           <p>{purchase.summary}</p>
           <Fields items={[
-            ['Buyer', purchase.buyer],
-            ['Recipient', purchase.recipient],
-            ['Payment', formatBaseUnits(purchase.amountBaseUnits, purchase.asset) + ' · ' + networkName(purchase.network)],
+            ['Signal buyer (Trader)', purchase.buyer],
+            ['Signal seller (Research)', purchase.recipient],
+            ['x402 payment', formatBaseUnits(purchase.amountBaseUnits, purchase.asset) + ' · ' + networkName(purchase.network)],
+            ['Payment receipt (HashScan)', <External url={'https://hashscan.io/' + (purchase.network.includes('mainnet') ? 'mainnet' : 'testnet') + '/transaction/' + encodeURIComponent(purchase.txId.replace(/@(\d+)\./, '-$1-'))}>{purchase.txId}</External>],
             ['Signal', purchase.signalId],
-            ['Source', <External url={purchase.evidenceUrl}>Open evidence</External>],
-            ['Receipt', <External url={'https://hashscan.io/' + (purchase.network.includes('mainnet') ? 'mainnet' : 'testnet') + '/transaction/' + encodeURIComponent(purchase.txId.replace(/@(\d+)\./, '-$1-'))}>{purchase.txId}</External>],
+            ['Analyzed market event', <External url={purchase.evidenceUrl}>Open market tx</External>],
           ]}/>
         </Expandable>
       )) : <Empty>No paid Research deliveries recorded.</Empty>}</State>

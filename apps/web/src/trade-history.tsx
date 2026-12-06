@@ -248,11 +248,11 @@ export function TradeDetail({id, owner = false}: {id: string; owner?: boolean}) 
       {checks && <section className="console-panel decision-panel" aria-label="Decision checks">
         <h2>Decision checks</h2>
         <Fields items={[
-          ['Source', <External url={checks.source.url}>Open source evidence</External>],
+          ['Analyzed market event', <External url={checks.source.url}>Open market event</External>],
           ['Initial assessment', reasonLabel(checks.baseline.reason)],
           ['Treasury', reasonLabel(checks.budgetStatus)],
           ...(payment && transactionPath ? [
-            ['Research payment', <External url={'https://hashscan.io/' + (payment.network.includes('mainnet') ? 'mainnet' : 'testnet') + '/transaction/' + encodeURIComponent(transactionPath)}>{formatBaseUnits(payment.amountBaseUnits, payment.asset)}</External>],
+            ['x402 Research payment', <External url={'https://hashscan.io/' + (payment.network.includes('mainnet') ? 'mainnet' : 'testnet') + '/transaction/' + encodeURIComponent(transactionPath)}>{formatBaseUnits(payment.amountBaseUnits, payment.asset) + ' · ' + networkName(payment.network)}</External>],
           ] as [string, ReactNode][] : []),
         ]}/>
       </section>}
@@ -276,14 +276,18 @@ export function TradeDetail({id, owner = false}: {id: string; owner?: boolean}) 
 
 
 function QuoteDetails({label, quotes}: {label: string; quotes: DecisionQuoteSet}) {
-  const venues = [
-    ['Uniswap reference', quotes.reference],
-    ['SaucerSwap', quotes.saucerSwap],
-    ['Execution', quotes.execution],
-  ] as const
+  const venues = quotes.execution
+    ? [
+        ['Uniswap v4 reference', quotes.reference],
+        ['Uniswap v4 execution', quotes.execution],
+      ] as const
+    : [
+        ['Uniswap reference', quotes.reference],
+        ['SaucerSwap V2 execution', quotes.saucerSwap],
+      ] as const
   return <section className="quote"><h3>{label}</h3>
-    <Fields items={venues.flatMap(([venue, quote]): [string, string][] => quote ? [[
+    <Fields items={venues.map(([venue, quote]): [string, string] => [
       venue, quote.amountInBaseUnits + ' → ' + quote.amountOutBaseUnits + ' base units · ' + networkName(quote.network),
-    ]] : [])}/>
+    ])}/>
   </section>
 }
