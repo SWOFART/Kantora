@@ -1,6 +1,6 @@
 {
   "direction": "BUY",
-  "amountBaseUnits": "50000000000000",
+  "amountBaseUnits": "10000000000000",
   "maxQuoteAgeMs": 45000,
   "swapTtlMs": 120000,
   "maxSlippageBps": 200,
@@ -37,10 +37,10 @@
     "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
     "quoter": "0x68afa8b853caa7a2d40b0f6aee5c4dbc147c8244",
     "explorerTxBaseUrl": "https://sepolia.etherscan.io/tx",
-    "payerEvmAddress": "0x3a82dE5581725A9C5EB532D19Bd71f9A42502085",
+    "payerEvmAddress": "0xDfC925B3d2f5Cc71896351B5442CD98c633bAdbf",
     "inputAssetKey": "ETH",
     "outputAssetKey": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
-    "gas": 300000,
+    "gas": 1000000,
     "feeCapBaseUnits": "3000000000000000",
     "liquidityCapBaseUnits": "500000000000000",
     "pool": {
@@ -48,7 +48,7 @@
       "currency1": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
       "fee": 3000,
       "tickSpacing": 60,
-      "hooks": "0x0000000000000000000000000000000000000000",
+      "hooks": "0x6e7cbc10a097f05f10fd63b4b618dd2e852ec080",
       "hookData": "0x"
     },
     "input": {

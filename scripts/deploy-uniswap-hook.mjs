@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -39,6 +39,12 @@ function readArgValue(flag) {
     return argv[index + 1];
   }
   return undefined;
+}
+
+async function estimateBufferedGas(provider, txReq, floorGas) {
+  const est = await provider.estimateGas(txReq);
+  const buffered = (est * 130n) / 100n;
+  return buffered > floorGas ? buffered : floorGas;
 }
 
 const dryRun = argv.includes('--dry-run');
@@ -108,18 +114,40 @@ if (dryRun) {
     throw new Error(`RPC chainId mismatch: expected ${String(deployment.chainId)}, got ${String(net.chainId)}`);
   }
 
+  let priorTransactions = {};
+  if (existsSync(OUTPUT_PATH)) {
+    try {
+      const prior = JSON.parse(readFileSync(OUTPUT_PATH, 'utf8'));
+      if (prior?.contracts?.hookAddress?.toLowerCase() === mined.hookAddress.toLowerCase() && prior.transactions) {
+        priorTransactions = prior.transactions;
+      }
+    } catch {
+      // Ignore malformed prior output file.
+    }
+  }
+
   // 1. Deploy KantoraTreasuryGateHook via deterministic CREATE2 deployer
-  let deployTxHash = null;
+  let deployTxHash = priorTransactions.hookDeployTxHash ?? null;
+  let hookDeployBlockNumber = priorTransactions.hookDeployBlockNumber ?? null;
   const existingCode = await provider.getCode(mined.hookAddress);
   if (existingCode === '0x') {
     const deployData = '0x' + mined.salt.slice(2) + initCode.slice(2);
+    const deployGasLimit = await estimateBufferedGas(provider, {
+      from: walletAddr,
+      to: DETERMINISTIC_CREATE2_DEPLOYER,
+      data: deployData,
+    }, 5_500_000n);
     const tx = await wallet.sendTransaction({
       to: DETERMINISTIC_CREATE2_DEPLOYER,
       data: deployData,
-      gasLimit: 1_500_000n,
+      gasLimit: deployGasLimit,
     });
     const receipt = await tx.wait();
+    if (!receipt || receipt.status !== 1) {
+      throw new Error('CREATE2 deployment transaction failed');
+    }
     deployTxHash = receipt.hash;
+    hookDeployBlockNumber = receipt.blockNumber;
     const postCode = await provider.getCode(mined.hookAddress);
     if (postCode === '0x') {
       throw new Error('CREATE2 deployment succeeded without runtime code at predicted hookAddress');
@@ -129,6 +157,9 @@ if (dryRun) {
   const stateView = new Contract(deployment.stateView, [
     'function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96,int24 tick,uint24 protocolFee,uint24 lpFee)',
     'function getLiquidity(bytes32 poolId) view returns (uint128)',
+  ], provider);
+  const quoterContract = new Contract(deployment.quoter, [
+    'function quoteExactInputSingle(((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) poolKey, bool zeroForOne, uint128 exactAmount, bytes hookData) params) external returns (uint256 amountOut, uint256 gasEstimate)',
   ], provider);
   const usdcContract = new Contract(SEPOLIA_USDC, [
     'function balanceOf(address owner) view returns (uint256)',
@@ -161,58 +192,85 @@ if (dryRun) {
     throw new Error('Unhooked Sepolia ETH/USDC pool is not initialized');
   }
 
-  // 3. Ensure at least 5 USDC by swapping 0.0005 ETH on unhooked ETH/USDC pool if needed
-  let fundingSwapTxHash = null;
+  // 3. Ensure at least 42 USDC by swapping 0.001 ETH on unhooked ETH/USDC pool if needed
+  let fundingSwapTxHash = priorTransactions.fundingSwapTxHash ?? null;
+  let fundingSwapBlockNumber = priorTransactions.fundingSwapBlockNumber ?? null;
   const usdcBalance = await usdcContract.balanceOf(walletAddr);
-  if (usdcBalance < 5_000_000n) {
-    const seedEthIn = 500_000_000_000_000n;
+  if (usdcBalance < 42_000_000n) {
+    const seedEthIn = 1_000_000_000_000_000n;
     const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
     const seedData = encodeUniswapV4ExactInputSingleCalldata({
       pool: unhookedPool,
       zeroForOne: true,
       amountIn: seedEthIn,
-      amountOutMinimum: 1_000_000n,
+      amountOutMinimum: 35_000_000n,
       hookData: '0x',
       deadline,
     });
+    const seedGasLimit = await estimateBufferedGas(provider, {
+      from: walletAddr,
+      to: deployment.universalRouter,
+      data: seedData,
+      value: seedEthIn,
+    }, 450_000n);
     const seedTx = await wallet.sendTransaction({
       to: deployment.universalRouter,
       data: seedData,
       value: seedEthIn,
-      gasLimit: 350_000n,
+      gasLimit: seedGasLimit,
     });
     const seedReceipt = await seedTx.wait();
+    if (!seedReceipt || seedReceipt.status !== 1) {
+      throw new Error('Funding USDC seed swap transaction failed');
+    }
     fundingSwapTxHash = seedReceipt.hash;
+    fundingSwapBlockNumber = seedReceipt.blockNumber;
   }
 
   // 4. Initialize hooked ETH/USDC pool if not yet initialized
-  let initPoolTxHash = null;
+  let initPoolTxHash = priorTransactions.poolInitializeTxHash ?? null;
+  let poolInitializeBlockNumber = priorTransactions.poolInitializeBlockNumber ?? null;
   const [hookedSqrtPrice] = await stateView.getSlot0(hookedPoolId);
   if (BigInt(hookedSqrtPrice) === 0n) {
+    const initPoolKey = [ZeroAddress, SEPOLIA_USDC, POOL_FEE, TICK_SPACING, mined.hookAddress];
+    const initEst = await poolManagerContract.initialize.estimateGas(initPoolKey, BigInt(refSqrtPriceX96));
+    const initBuffered = (initEst * 130n) / 100n;
+    const initGasLimit = initBuffered > 300_000n ? initBuffered : 300_000n;
     const initTx = await poolManagerContract.initialize(
-      [ZeroAddress, SEPOLIA_USDC, POOL_FEE, TICK_SPACING, mined.hookAddress],
+      initPoolKey,
       BigInt(refSqrtPriceX96),
-      { gasLimit: 300_000n },
+      { gasLimit: initGasLimit },
     );
     const initReceipt = await initTx.wait();
+    if (!initReceipt || initReceipt.status !== 1) {
+      throw new Error('PoolManager initialize transaction failed');
+    }
     initPoolTxHash = initReceipt.hash;
+    poolInitializeBlockNumber = initReceipt.blockNumber;
   }
 
-  // 5. Seed micro full-range liquidity if needed
-  let addLiquidityTxHash = null;
+  // 5. Seed full-range liquidity if needed
+  let addLiquidityTxHash = priorTransactions.liquidityMintTxHash ?? null;
+  let liquidityMintBlockNumber = priorTransactions.liquidityMintBlockNumber ?? null;
   const currentLiq = await stateView.getLiquidity(hookedPoolId);
   if (BigInt(currentLiq) === 0n) {
-    const neededUsdc = 10_000_000n;
-    const neededEth = 500_000_000_000_000n;
+    const neededUsdc = 42_000_000n;
+    const neededEth = 1_200_000_000_000_000n;
     const erc20Allowance = await usdcContract.allowance(walletAddr, deployment.permit2);
     if (erc20Allowance < neededUsdc) {
-      await (await usdcContract.approve(deployment.permit2, (1n << 256n) - 1n)).wait();
+      const approveReceipt = await (await usdcContract.approve(deployment.permit2, (1n << 256n) - 1n)).wait();
+      if (!approveReceipt || approveReceipt.status !== 1) {
+        throw new Error('USDC Permit2 approval transaction failed');
+      }
     }
     const [p2Amt, p2Exp] = await permit2Contract.allowance(walletAddr, SEPOLIA_USDC, deployment.positionManager);
     const nowSec = Math.floor(Date.now() / 1000);
     if (BigInt(p2Amt) < neededUsdc || Number(p2Exp) <= nowSec + 300) {
       const expFuture = BigInt(nowSec + 365 * 86_400);
-      await (await permit2Contract.approve(SEPOLIA_USDC, deployment.positionManager, (1n << 160n) - 1n, expFuture)).wait();
+      const p2Receipt = await (await permit2Contract.approve(SEPOLIA_USDC, deployment.positionManager, (1n << 160n) - 1n, expFuture)).wait();
+      if (!p2Receipt || p2Receipt.status !== 1) {
+        throw new Error('Permit2 PositionManager approval transaction failed');
+      }
     }
 
     const mintActions = '0x020d14'; // MINT_POSITION + SETTLE_PAIR + SWEEP
@@ -223,7 +281,7 @@ if (dryRun) {
           [ZeroAddress, SEPOLIA_USDC, POOL_FEE, TICK_SPACING, mined.hookAddress],
           -887220,
           887220,
-          10_000_000_000n,
+          160_000_000_000n,
           neededEth,
           neededUsdc,
           walletAddr,
@@ -234,17 +292,46 @@ if (dryRun) {
       coder.encode(['address', 'address'], [ZeroAddress, walletAddr]),
     ];
     const unlockData = coder.encode(['bytes', 'bytes[]'], [mintActions, mintParams]);
+    const mintDeadline = BigInt(nowSec + 600);
+    const mintEst = await posmContract.modifyLiquidities.estimateGas(
+      unlockData,
+      mintDeadline,
+      { value: neededEth },
+    );
+    const mintBuffered = (mintEst * 130n) / 100n;
+    const mintGasLimit = mintBuffered > 2_000_000n ? mintBuffered : 2_000_000n;
     const mintTx = await posmContract.modifyLiquidities(
       unlockData,
-      BigInt(nowSec + 600),
-      { value: neededEth, gasLimit: 600_000n },
+      mintDeadline,
+      { value: neededEth, gasLimit: mintGasLimit },
     );
     const mintReceipt = await mintTx.wait();
+    if (!mintReceipt || mintReceipt.status !== 1) {
+      throw new Error('PositionManager modifyLiquidities transaction failed');
+    }
     addLiquidityTxHash = mintReceipt.hash;
+    liquidityMintBlockNumber = mintReceipt.blockNumber;
+  }
+
+  // 5b. Verify read-only V4Quoter bypass succeeds with empty hookData
+  const demoSwapEthIn = 10_000_000_000_000n; // 0.00001 ETH
+  const [quoterAmountOut, quoterGasEstimate] = await quoterContract.quoteExactInputSingle.staticCall({
+    poolKey: {
+      currency0: ZeroAddress,
+      currency1: SEPOLIA_USDC,
+      fee: POOL_FEE,
+      tickSpacing: TICK_SPACING,
+      hooks: mined.hookAddress,
+    },
+    zeroForOne: true,
+    exactAmount: demoSwapEthIn,
+    hookData: '0x',
+  });
+  if (BigInt(quoterAmountOut) <= 0n) {
+    throw new Error(`Expected positive V4Quoter read-only quote on hooked pool, got ${String(quoterAmountOut)}`);
   }
 
   // 6. Negative proof: swap without Treasury hookData must revert
-  const demoSwapEthIn = 50_000_000_000_000n; // 0.00005 ETH
   const swapDeadline = BigInt(Math.floor(Date.now() / 1000) + 600);
   const unpermittedCalldata = encodeUniswapV4ExactInputSingleCalldata({
     pool: hookedPool,
@@ -290,13 +377,22 @@ if (dryRun) {
     hookData: permit.hookData,
     deadline: swapDeadline,
   });
+  const swapGasLimit = await estimateBufferedGas(provider, {
+    from: walletAddr,
+    to: deployment.universalRouter,
+    data: permittedCalldata,
+    value: demoSwapEthIn,
+  }, 750_000n);
   const swapTx = await wallet.sendTransaction({
     to: deployment.universalRouter,
     data: permittedCalldata,
     value: demoSwapEthIn,
-    gasLimit: 350_000n,
+    gasLimit: swapGasLimit,
   });
   const swapReceipt = await swapTx.wait();
+  if (!swapReceipt || swapReceipt.status !== 1) {
+    throw new Error('Authorized UniversalRouter swap transaction failed');
+  }
   const hookIface = new Interface(artifact.abi);
   const authEvents = swapReceipt.logs
     .filter((l) => l.address.toLowerCase() === mined.hookAddress.toLowerCase())
@@ -323,6 +419,7 @@ if (dryRun) {
       quoter: deployment.quoter,
       create2Deployer: DETERMINISTIC_CREATE2_DEPLOYER,
       hookAddress: mined.hookAddress,
+      hookExplorerUrl: `https://sepolia.etherscan.io/address/${mined.hookAddress}`,
     },
     create2: {
       salt: mined.salt,
@@ -334,16 +431,25 @@ if (dryRun) {
     hookedPoolId,
     transactions: {
       hookDeployTxHash: deployTxHash,
+      hookDeployBlockNumber,
       fundingSwapTxHash,
+      fundingSwapBlockNumber,
       poolInitializeTxHash: initPoolTxHash,
+      poolInitializeBlockNumber,
       liquidityMintTxHash: addLiquidityTxHash,
+      liquidityMintBlockNumber,
       authorizedSwapTxHash: swapReceipt.hash,
+      authorizedSwapBlockNumber: swapReceipt.blockNumber,
       authorizedSwapEvidenceUrl: `${deployment.explorerTxBaseUrl}/${swapReceipt.hash}`,
     },
     verification: {
+      quoterReadOnlyAllowed: true,
+      quoterReadOnlyAmountOutBaseUnits: String(quoterAmountOut),
+      quoterReadOnlyGasEstimate: String(quoterGasEstimate),
       unauthorizedSwapBlocked: unauthorizedReverted,
       unauthorizedRevertData,
       authorizedSwapBlockNumber: swapReceipt.blockNumber,
+      authorizedSwapGasUsed: String(swapReceipt.gasUsed),
       authorizedSwapDecisionId: demoDecisionId,
       authorizedSwapDecisionIdHash: permit.decisionIdHash,
       authorizedEventCount: authEvents.length,
