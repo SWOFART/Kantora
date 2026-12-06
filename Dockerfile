@@ -13,6 +13,7 @@ FROM workspace AS web-build
 
 RUN pnpm --filter @kantora/web install --frozen-lockfile
 
+COPY packages/contracts/src ./packages/contracts/src
 COPY apps/web ./apps/web
 RUN pnpm --filter @kantora/web build
 
