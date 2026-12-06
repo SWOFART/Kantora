@@ -18,7 +18,7 @@ test('parses the committed Hedera testnet deployment manifest', () => {
 
   assert.equal(manifest.chainId, 296);
   assert.equal(manifest.network, 'testnet');
-  assert.equal(manifest.stagingUrl, 'https://kantora.ikodo.dev');
+  assert.equal(manifest.stagingUrl, 'https://kantora.kapustazh.dev');
   assert.equal(manifest.saucerSwap.poolVersion, 'v2');
   assert.equal(manifest.saucerSwap.routerId, '0.0.1414040');
   assert.equal(manifest.saucerSwap.quoterId, '0.0.1390002');

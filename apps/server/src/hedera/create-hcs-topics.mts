@@ -20,7 +20,7 @@ const REPO_ROOT = resolve(CURRENT_DIR, '..', '..', '..', '..');
 
 function parseOperatorKey(raw: string): PrivateKey {
   const trimmed = raw.trim();
-  if (/^302[ce]/i.test(trimmed)) {
+  if (/^30(?:2[ce]|30)/i.test(trimmed)) {
     return PrivateKey.fromStringDer(trimmed);
   }
   if (/^(0x)?[0-9a-f]{64}$/i.test(trimmed)) {
