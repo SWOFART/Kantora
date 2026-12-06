@@ -34,7 +34,7 @@ import { createUniswapV4LiveQuoteProvider, uniswapPoolId } from '../src/trader/l
 import { readMarketQuotes } from '../src/trader/market-quotes.mts';
 import { matchesMarketAsset } from '../src/trader/paid-research-checks.mts';
 import { runPaidResearchTrade } from '../src/trader/paid-research-trader.mts';
-import { projectDecisionEvidence } from '../src/trader/decision-evidence.mts';
+import { inferSettlementVenue, projectDecisionEvidence, summarizeSettlement } from '../src/trader/decision-evidence.mts';
 import { parseEvmTradingRuntimeConfig } from '../src/trader/runtime-config.mts';
 import { createMultiVenueTradingRuntime } from '../src/trader/runtime.mts';
 import { createEvmTestnetBenefitEstimator } from '../src/trader/testnet-benefit.mts';
@@ -997,3 +997,91 @@ test('createEvmTestnetBenefitEstimator evaluates Sepolia quotes + Kraken ETHUSD/
     },
   }), /shortfall exceeds/i);
 });
+
+test('matchesMarketAsset handles addressless Hedera HBAR/WHBAR and USDC plus addressless Sepolia USDC', () => {
+  const hederaWhbarMarket = {
+    direction: 'BUY',
+    executionVenue: 'saucerswap-v2',
+    reference: { network: 'ethereum-sepolia', chainId: 11155111, poolId: 'ref', input: { address: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', decimals: 6 }, output: { address: '0xdeeb71ca54fec36543b9507e1d1d21ad9c8b967d', decimals: 8 } },
+    saucerSwap: { network: 'hedera-testnet', chainId: 296, poolId: '0x80a50f005517ff37550a9315fd8cd790b2bd1860', input: { address: '0x0000000000000000000000000000000000068cda', decimals: 6 }, output: { address: '0x0000000000000000000000000000000000003ad2', decimals: 8 } },
+  };
+  const hederaSellUsdcMarket = {
+    ...hederaWhbarMarket,
+    direction: 'SELL',
+  };
+  const sepoliaUsdcMarket = {
+    direction: 'BUY',
+    executionVenue: 'uniswap-v4',
+    reference: { network: 'ethereum-sepolia', chainId: 11155111, poolId: 'ref-v4', input: { address: ZeroAddress, decimals: 18 }, output: { address: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', decimals: 6 } },
+    saucerSwap: { network: 'ethereum-sepolia', chainId: 11155111, poolId: 'exec-v4', input: { address: ZeroAddress, decimals: 18 }, output: { address: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', decimals: 6 } },
+    uniswapExecution: { network: 'ethereum-sepolia', chainId: 11155111, poolId: 'exec-v4', input: { address: ZeroAddress, decimals: 18 }, output: { address: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', decimals: 6 } },
+  };
+
+  assert.equal(matchesMarketAsset({ symbol: 'HBAR', network: 'hedera-testnet', decimals: 8 }, hederaWhbarMarket), true);
+  assert.equal(matchesMarketAsset({ symbol: 'WHBAR', network: 'hedera-testnet', decimals: 8 }, hederaWhbarMarket), true);
+  assert.equal(matchesMarketAsset({ symbol: 'HBAR', network: 'hedera-testnet', decimals: 6 }, hederaWhbarMarket), false);
+  assert.equal(matchesMarketAsset({ symbol: 'USDC', network: 'hedera-testnet', decimals: 6 }, hederaWhbarMarket), false);
+  assert.equal(matchesMarketAsset({ symbol: 'USDC', network: 'hedera-testnet', decimals: 6 }, hederaSellUsdcMarket), true);
+  assert.equal(matchesMarketAsset({ symbol: 'USDC', network: 'ethereum-sepolia', decimals: 6 }, sepoliaUsdcMarket), true);
+});
+
+test('summarizeSettlement infers legacy Hedera venue/network without changing projectDecisionEvidence or decisionDigest', async () => {
+  const legacyReceipt = {
+    transactionId: '0.0.11754702@1796528663.152710710',
+    settledAt: '2026-12-06T03:44:30.589Z',
+    actualInBaseUnits: '1000',
+    actualOutBaseUnits: '1941511',
+    fee: { asset: 'HBAR', amountBaseUnits: '22107360' },
+    evidenceUrl: 'https://hashscan.io/testnet/transaction/0.0.11754702-1796528663-152710710',
+  };
+  const legacyBaseline = {
+    action: 'SKIP',
+    reason: 'PAID_RESEARCH_REQUIRED',
+    ruleVersion: 'paid-research-v1',
+    capturedAt: '2026-12-06T03:42:00.000Z',
+    amountInBaseUnits: '1000',
+    input: {
+      market: {
+        saucerSwap: { network: 'hedera-testnet' },
+      },
+    },
+    event: {
+      kind: 'wallet_swap',
+      evidence: { url: 'https://hashscan.io/testnet/transaction/0.0.11749713-1796516047-974265727' },
+    },
+  };
+  const legacyRecord = {
+    decision: {
+      id: 'decision:live:evt:hedera:live:0.0.11749713-1796516047-974265727:0',
+      dataSource: 'live',
+      eventId: 'evt:hedera:live:0.0.11749713-1796516047-974265727:0',
+    },
+    baseline: legacyBaseline,
+    phase: 'COMPLETE',
+    researchPublication: { permitted: false },
+    result: { action: 'EXECUTE', swapReceipt: legacyReceipt },
+  };
+
+  assert.deepEqual(summarizeSettlement(legacyReceipt, inferSettlementVenue(legacyBaseline)), {
+    transactionId: '0.0.11754702@1796528663.152710710',
+    settledAt: '2026-12-06T03:44:30.589Z',
+    venue: 'saucerswap-v2',
+    network: 'hedera-testnet',
+  });
+  assert.deepEqual(summarizeSettlement(legacyReceipt), {
+    transactionId: '0.0.11754702@1796528663.152710710',
+    settledAt: '2026-12-06T03:44:30.589Z',
+    venue: 'saucerswap-v2',
+    network: 'hedera-testnet',
+  });
+
+  const evidence = projectDecisionEvidence(legacyRecord);
+  assert.equal(evidence.executionVenue, undefined);
+  assert.equal('venue' in (evidence.swapReceipt ?? {}), false);
+  assert.equal('network' in (evidence.swapReceipt ?? {}), false);
+  assert.equal(
+    await decisionDigest(legacyRecord),
+    'b5c181893639e2ec07e834adae281cd61a680573a467247b38845c33231ac8f5',
+  );
+});
+

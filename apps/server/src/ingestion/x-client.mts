@@ -562,9 +562,14 @@ export function ingestXTimelinePosts(options: XTimelineIngestOptions): XTimeline
     'options.directPurchaseNetwork',
   );
   const verifiedDomains = new Set(
-    (options.verifiedPrimaryDomains ?? ['hedera.com', 'saucerswap.finance', 'coindesk.com']).map(
-      (domain) => domain.toLowerCase(),
-    ),
+    (options.verifiedPrimaryDomains ?? [
+      'hedera.com',
+      'saucerswap.finance',
+      'coindesk.com',
+      'uniswap.org',
+      'blog.uniswap.org',
+      'ethereum.org',
+    ]).map((domain) => domain.toLowerCase()),
   );
   const defaultAsset: EventAssetRef = options.defaultAsset ?? {
     symbol: 'HBAR',
@@ -639,14 +644,34 @@ export function ingestXTimelinePosts(options: XTimelineIngestOptions): XTimeline
         return options.defaultAsset;
       }
       const upper = text.toUpperCase();
+      const handle = options.source.handle.toLowerCase();
+      const evmHandle = handle === 'uniswap' || handle === 'vitalikbuterin' || handle === 'ethereum';
       if (/\bSAUCE\b|\bSAUCERSWAP\b/.test(upper)) {
         return { symbol: 'SAUCE', network: 'hedera-testnet', decimals: 6 };
       }
-      if (/\bWETH\b|\bETH\b|\bETHEREUM\b/.test(upper)) {
-        return { symbol: 'ETH', network: 'ethereum-mainnet', decimals: 18 };
+      if (/\bHBAR\b|\bWHBAR\b|\bHEDERA\b/.test(upper)) {
+        return { symbol: 'HBAR', network: 'hedera-testnet', decimals: 8 };
       }
       if (/\bUSDC\b/.test(upper)) {
-        return { symbol: 'USDC', network: directPurchaseNetwork, decimals: 6 };
+        return {
+          symbol: 'USDC',
+          network: evmHandle || /\bUNISWAP\b|\bETHEREUM\b|\bETH\b|\bWETH\b|\bSEPOLIA\b/.test(upper)
+            ? 'ethereum-mainnet'
+            : directPurchaseNetwork,
+          decimals: 6,
+        };
+      }
+      if (/\bWETH\b|\bETH\b|\bETHEREUM\b|\bUNISWAP\b|\bUNI\b/.test(upper)) {
+        return { symbol: 'ETH', network: 'ethereum-mainnet', decimals: 18 };
+      }
+      if (/\bBTC\b|\bBITCOIN\b/.test(upper)) {
+        return { symbol: 'BTC', network: 'ethereum-mainnet', decimals: 8 };
+      }
+      if (evmHandle) {
+        return { symbol: 'ETH', network: 'ethereum-mainnet', decimals: 18 };
+      }
+      if (handle === 'hedera') {
+        return { symbol: 'HBAR', network: 'hedera-testnet', decimals: 8 };
       }
       return defaultAsset;
     };
@@ -655,7 +680,7 @@ export function ingestXTimelinePosts(options: XTimelineIngestOptions): XTimeline
     const primaryUrl = extractPrimaryAnnouncementUrl(post, verifiedDomains);
     const dedupKey = buildProviderDeduplicationKey('x_timeline', post.id);
 
-    if (primaryUrl !== null) {
+    if (original && primaryUrl !== null) {
       const firstCandidate = candidateTokens.at(0);
       events.push(
         parseKantoraEvent({

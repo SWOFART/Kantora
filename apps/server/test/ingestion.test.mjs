@@ -517,3 +517,64 @@ test('wallet activity keeps ordinary transfers as transfers and verifies confirm
   assert.equal(evmTransfer?.validationOutcome, 'ordinary_transfer');
   assert.equal(isEligibleForTradingReview(evmTransfer), false);
 });
+
+test('ingestXTimelinePosts infers EVM handle asset, accepts uniswap domains, and excludes replies from announcements', () => {
+  const uniswapSource = {
+    id: 'src:x:live:984188226826010624',
+    dataSource: 'live',
+    kind: 'x_profile',
+    xUserId: '984188226826010624',
+    handle: 'uniswap',
+    createdAt: '2026-12-06T09:00:00Z',
+    updatedAt: '2026-12-06T09:00:00Z',
+  };
+
+  const result = ingestXTimelinePosts({
+    source: uniswapSource,
+    observedAt: '2026-12-06T10:15:00Z',
+    posts: [
+      {
+        id: '2001',
+        author_id: '984188226826010624',
+        created_at: '2026-12-06T10:00:00Z',
+        text: 'One week. $20B+ in protocol volume.',
+      },
+      {
+        id: '2002',
+        author_id: '984188226826010624',
+        created_at: '2026-12-06T10:02:00Z',
+        text: 'Hooks v4 deep dive: https://blog.uniswap.org/v4-hooks',
+        entities: {
+          urls: [{ expanded_url: 'https://blog.uniswap.org/v4-hooks' }],
+        },
+      },
+      {
+        id: '2003',
+        author_id: '984188226826010624',
+        created_at: '2026-12-06T10:05:00Z',
+        text: '@builder Yes, read more at https://blog.uniswap.org/v4-hooks',
+        referenced_tweets: [{ type: 'replied_to', id: '1999' }],
+        entities: {
+          urls: [{ expanded_url: 'https://blog.uniswap.org/v4-hooks' }],
+        },
+      },
+    ],
+  });
+
+  assert.equal(result.events.length, 3);
+  const noTicker = result.events.find((e) => e.id.endsWith(':2001'));
+  const blogAnnouncement = result.events.find((e) => e.id.endsWith(':2002'));
+  const replyPost = result.events.find((e) => e.id.endsWith(':2003'));
+
+  assert.deepEqual(noTicker?.asset, { symbol: 'ETH', network: 'ethereum-mainnet', decimals: 18 });
+  assert.equal(noTicker?.validationOutcome, 'unsupported_claim');
+
+  assert.equal(blogAnnouncement?.kind, 'official_announcement');
+  assert.equal(blogAnnouncement?.validationOutcome, 'verified_announcement');
+  assert.equal(blogAnnouncement?.evidence.url, 'https://blog.uniswap.org/v4-hooks');
+
+  assert.equal(replyPost?.kind, 'unsupported_claim');
+  assert.equal(replyPost?.validationOutcome, 'unsupported_claim');
+  assert.equal(isEligibleForTradingReview(replyPost), false);
+});
+

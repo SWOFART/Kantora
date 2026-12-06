@@ -6,7 +6,7 @@ import type {
 } from '../../../../packages/contracts/src/event-decision-reads.mts';
 import { tradingEligibleOutcomes } from '../../../../packages/contracts/src/events.mts';
 import { DECISION_ID_PREFIX } from '../trader/decision-candidates.mts';
-import { projectDecisionEvidence, summarizeSettlement } from '../trader/decision-evidence.mts';
+import { inferSettlementVenue, projectDecisionEvidence, summarizeSettlement } from '../trader/decision-evidence.mts';
 import type { PaidDecisionStore, PaidTradeRecord } from '../trader/paid-research-trader.mts';
 import type { SqlQueryExecutor, TransactionalSqlClient } from './postgres-stores.mts';
 
@@ -43,7 +43,7 @@ function publicDecision(row: PublishedDecisionRow): DecisionRead {
       ? { ...identity, ruleVersion: baseline.ruleVersion, status: 'SKIPPED', action: 'SKIP', reason: { code: result.reason } }
       : {
           ...identity, ruleVersion: baseline.ruleVersion, status: 'CONFIRMED', action: result.action,
-          settlement: summarizeSettlement(result.swapReceipt),
+          settlement: summarizeSettlement(result.swapReceipt, inferSettlementVenue(baseline)),
         };
   }
   return { ...identity, status: row.phase === null || row.phase === 'BASELINE' ? 'CANDIDATE' : 'PENDING' };

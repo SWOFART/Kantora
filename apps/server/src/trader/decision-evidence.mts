@@ -23,9 +23,45 @@ export const publicQuotes = (quotes: MarketQuotes) => ({
   ...(quotes.execution === undefined ? {} : { execution: quoteView(quotes.execution) }),
 });
 
-export function summarizeSettlement(receipt: NonNullable<DecisionEvidence['swapReceipt']>): SettlementSummary {
-  const { transactionId, settledAt, venue, network } = receipt;
-  return { transactionId, settledAt, venue, network };
+export function inferSettlementVenue(
+  baseline?: PaidTradeRecord['baseline'],
+): { venue?: 'saucerswap-v2' | 'uniswap-v4'; network?: string } {
+  const maybeInput = baseline?.input as {
+    market?: {
+      executionVenue?: 'saucerswap-v2' | 'uniswap-v4';
+      saucerSwap?: { network?: string };
+      uniswapExecution?: { network?: string };
+    };
+  } | undefined;
+  const market = maybeInput?.market;
+  if (market?.executionVenue === 'uniswap-v4') {
+    return {
+      venue: 'uniswap-v4',
+      ...(market.uniswapExecution?.network ? { network: market.uniswapExecution.network } : {}),
+    };
+  }
+  if (market !== undefined) {
+    return {
+      venue: 'saucerswap-v2',
+      ...(market.saucerSwap?.network ? { network: market.saucerSwap.network } : {}),
+    };
+  }
+  return {};
+}
+
+export function summarizeSettlement(
+  receipt: NonNullable<DecisionEvidence['swapReceipt']>,
+  fallback?: { venue?: 'saucerswap-v2' | 'uniswap-v4'; network?: string },
+): SettlementSummary {
+  const isHederaTx = /^0\.0\.\d+/.test(receipt.transactionId);
+  const venue = receipt.venue ?? fallback?.venue ?? (isHederaTx ? 'saucerswap-v2' : undefined);
+  const network = receipt.network ?? fallback?.network ?? (isHederaTx ? 'hedera-testnet' : undefined);
+  return {
+    transactionId: receipt.transactionId,
+    settledAt: receipt.settledAt,
+    ...(venue === undefined ? {} : { venue }),
+    ...(network === undefined ? {} : { network }),
+  };
 }
 
 export function projectDecisionEvidence(record: PaidTradeRecord): DecisionEvidence {
