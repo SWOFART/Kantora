@@ -81,6 +81,9 @@ export interface EvmTransactionReceipt {
   finalized: boolean;
   blockTimestamp: string;
   logs: readonly EvmReceiptLog[];
+  from?: string;
+  to?: string | null;
+  valueWei?: string;
 }
 
 export interface EvmWalletClassifyOptions {
@@ -92,6 +95,7 @@ export interface EvmWalletClassifyOptions {
   knownAssets: readonly (EventAssetRef & { address: string })[];
   explorerTxBaseUrl: string;
   observedAt: string;
+  knownExchangeAddresses?: Readonly<Record<string, string>>;
 }
 
 export type WalletActivityEvent =
@@ -489,6 +493,11 @@ export function classifyEvmTransactionReceipt(
       network,
       address: firstTransfer.tokenAddress,
     };
+    const exchangeLabel = options.knownExchangeAddresses?.[firstTransfer.to.toLowerCase()];
+    const transferSummary =
+      exchangeLabel === undefined
+        ? 'Confirmed ordinary ERC-20 transfer without a supported DEX swap log.'
+        : `Confirmed ERC-20 exchange deposit (${exchangeLabel}) without a supported DEX swap log.`;
 
     return parseKantoraEvent({
       id: `evt:evm:${dataSource}:${receipt.transactionHash.toLowerCase()}:${String(firstTransfer.logIndex)}`,
@@ -504,7 +513,7 @@ export function classifyEvmTransactionReceipt(
       asset: knownAsset,
       publishedAt,
       observedAt,
-      summary: 'Confirmed ordinary ERC-20 transfer without a supported DEX swap log.',
+      summary: transferSummary,
       evidence: {
         kind: 'onchain_transfer',
         url: txUrl,
@@ -519,6 +528,57 @@ export function classifyEvmTransactionReceipt(
         finality: 'confirmed',
       },
     }) as WalletTransferEvent;
+  }
+
+  if (
+    nonZeroFlows.length === 0 &&
+    typeof receipt.from === 'string' &&
+    typeof receipt.to === 'string' &&
+    receipt.to.length > 0 &&
+    receipt.valueWei !== undefined
+  ) {
+    const value = BigInt(receipt.valueWei);
+    if (value > 0n) {
+      const fromAddr = normalizeChainAddress(readWalletOrTokenAddress(receipt.from, 'receipt.from'));
+      const toAddr = normalizeChainAddress(readWalletOrTokenAddress(receipt.to, 'receipt.to'));
+      if (fromAddr === observedWallet || toAddr === observedWallet) {
+        const exchangeLabel = options.knownExchangeAddresses?.[toAddr.toLowerCase()];
+        const nativeSummary =
+          exchangeLabel === undefined
+            ? 'Confirmed native ETH transfer without a supported DEX swap log.'
+            : `Confirmed native ETH exchange deposit (${exchangeLabel}) without a supported DEX swap log.`;
+        const ethAsset: EventAssetRef = {
+          symbol: 'ETH',
+          network,
+          decimals: 18,
+        };
+        return parseKantoraEvent({
+          id: `evt:evm:${dataSource}:${receipt.transactionHash.toLowerCase()}:0`,
+          dataSource,
+          sourceId,
+          deduplicationKey: buildOnchainDeduplicationKey(network, receipt.transactionHash, 0),
+          kind: 'wallet_transfer',
+          validationOutcome: 'ordinary_transfer',
+          asset: ethAsset,
+          publishedAt,
+          observedAt,
+          summary: nativeSummary,
+          evidence: {
+            kind: 'onchain_transfer',
+            url: txUrl,
+            network,
+            txId: receipt.transactionHash,
+            logIndex: 0,
+            fromAddress: fromAddr,
+            toAddress: toAddr,
+            observedWalletAddress: observedWallet,
+            asset: ethAsset,
+            amountBaseUnits: value.toString(),
+            finality: 'confirmed',
+          },
+        }) as WalletTransferEvent;
+      }
+    }
   }
 
   return null;

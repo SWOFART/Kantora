@@ -286,4 +286,24 @@ details[open] summary > svg { transform: rotate(180deg); }
   padding: 10px 12px; min-height: 44px; flex: 1 1 240px; border: 1px solid #a7a7a7; border-radius: 6px;
 }
 .agent-result { margin-top: 2px; }
-
+.setup-form textarea {
+  font: inherit; font-weight: 400; color: inherit; background: white;
+  padding: 10px 12px; width: 100%; border: 1px solid #a7a7a7; border-radius: 6px; resize: vertical;
+}
+.import-result {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+}
+.import-result p { margin: 0; font-size: 14px; }
+.linked-evidence {
+  display: grid;
+  gap: 10px;
+}
+.linked-evidence h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}

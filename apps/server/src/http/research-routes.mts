@@ -30,6 +30,10 @@ export interface ResearchHttpDependencies {
   putDirectPolicy?: (author: string, policy: unknown) => Promise<unknown>;
   getDirectPolicy?: (author: string) => Promise<unknown>;
   resolveXHandle?: (handle: string) => Promise<{ id: string; username: string; name?: string }>;
+  importManualRecord?: (
+    body: Record<string, unknown>,
+    auth: SourceAuthContext,
+  ) => Promise<{ status: number; body: unknown }>;
   createTopUp?: (body: unknown) => Promise<unknown>;
   resolveAuthContext: (request: Request) => SourceAuthContext | Promise<SourceAuthContext>;
 }
@@ -254,11 +258,24 @@ export function createResearchHttpHandler(
         return jsonResponse(201, { link });
       }
 
+      if (method === 'POST' && pathname === '/sources/import') {
+        const auth = await requireOwner(request);
+        if (deps.importManualRecord === undefined) {
+          return jsonResponse(503, {
+            code: 'MANUAL_IMPORT_UNAVAILABLE',
+            message: 'Manual event import is not configured on this server',
+          });
+        }
+        const body = await parseJsonBody(request);
+        const result = await deps.importManualRecord(body, auth);
+        return jsonResponse(result.status, result.body);
+      }
+
       const sourceByIdMatch = /^\/sources\/(.+)$/.exec(pathname);
       if (
         sourceByIdMatch !== null &&
         (method === 'PATCH' || method === 'DELETE') &&
-        !['links', 'health', 'x', 'wallet', 'feed'].includes(sourceByIdMatch[1]) &&
+        !['links', 'health', 'x', 'wallet', 'feed', 'import'].includes(sourceByIdMatch[1]) &&
         !sourceByIdMatch[1].startsWith('x/')
       ) {
         let sourceId: string;

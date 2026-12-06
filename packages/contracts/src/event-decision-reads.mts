@@ -1,3 +1,8 @@
+import type {
+  EventAssetRef,
+  EventIntakeProvenance,
+  EventValidationOutcome,
+} from './events.mts';
 import type { SkippedMarketDecision } from './market-decision.mts';
 import type { SignedResearchSignal } from './signed-signals.mts';
 import type { X402PaymentReceipt } from './research-x402.mts';
@@ -6,12 +11,33 @@ export const TRADER_API_VERSION = 'kantora.trader.v1';
 
 export type RecordDataSource = SkippedMarketDecision['dataSource'];
 
+export interface CorrelatedEvidenceRef {
+  eventId: string;
+  sourceId: string;
+  kind: 'official_announcement' | 'wallet_swap' | 'wallet_transfer' | 'unsupported_claim';
+  evidenceUrl: string;
+  publishedAt: string;
+  assetSymbol: string;
+  correlationStatus: 'verified_match' | 'ambiguous_attribution';
+  attributionSource: string;
+  attributionVerificationStatus: string;
+  attributionEvidenceUrl?: string;
+}
+
 export interface EventRead {
   id: string;
   dataSource: RecordDataSource;
   sourceId: string;
   observedAt: string;
   evidenceUrl: string;
+  eligibleForDecision?: boolean;
+  kind?: 'official_announcement' | 'wallet_swap' | 'wallet_transfer' | 'unsupported_claim';
+  validationOutcome?: EventValidationOutcome;
+  summary?: string;
+  publishedAt?: string;
+  provenance?: EventIntakeProvenance;
+  asset?: EventAssetRef;
+  linkedEvidence?: readonly CorrelatedEvidenceRef[];
 }
 
 export interface DecisionIdentity {

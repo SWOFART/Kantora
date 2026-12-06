@@ -18,6 +18,10 @@ import {
 import { parseEventAssetRef, type EventAssetRef } from './events.mts';
 
 export const SIGNAL_SERIALIZATION_VERSION = 'kantora.signal.v1';
+export const SIGNAL_SERIALIZATION_VERSION_V2 = 'kantora.signal.v2';
+export type SignalSerializationVersion =
+  | typeof SIGNAL_SERIALIZATION_VERSION
+  | typeof SIGNAL_SERIALIZATION_VERSION_V2;
 
 export type SignalDirectionOutcome = 'BUY' | 'SELL' | 'HOLD' | 'INSUFFICIENT_EVIDENCE';
 
@@ -29,8 +33,11 @@ export interface SignalIssuer {
 
 export interface SignalEvidenceRef {
   url: string;
+  eventId?: string;
+  kind?: 'primary_source' | 'post' | 'onchain_swap';
   network?: string;
   txId?: string;
+  logIndex?: number;
 }
 
 export interface SignalInferenceRecord {
@@ -44,7 +51,7 @@ export interface SignalInferenceRecord {
 }
 
 export interface UnsignedResearchSignal {
-  serializationVersion: typeof SIGNAL_SERIALIZATION_VERSION;
+  serializationVersion: SignalSerializationVersion;
   signalId: string;
   eventId: string;
   dataSource: RecordDataSource;
@@ -54,6 +61,7 @@ export interface UnsignedResearchSignal {
   outcome: SignalDirectionOutcome;
   summary: string;
   evidence: SignalEvidenceRef;
+  linkedEvidence?: readonly SignalEvidenceRef[];
   observedAt: string;
   issuedAt: string;
   expiresAt: string;
@@ -113,11 +121,50 @@ export interface VerifySignalOptions {
   expectedAssetSymbol?: string;
 }
 
+function parseSignalEvidenceRef(input: unknown, path: string): SignalEvidenceRef {
+  const evidenceRaw = readObject(input, path);
+  const url = readHttpUrl(evidenceRaw.url, `${path}.url`);
+  const eventId = readOptionalNonEmptyString(evidenceRaw.eventId, `${path}.eventId`);
+  let kind: SignalEvidenceRef['kind'];
+  if (evidenceRaw.kind !== undefined) {
+    if (
+      evidenceRaw.kind !== 'primary_source' &&
+      evidenceRaw.kind !== 'post' &&
+      evidenceRaw.kind !== 'onchain_swap'
+    ) {
+      throw new TypeError(`${path}.kind must be "primary_source", "post", or "onchain_swap"`);
+    }
+    kind = evidenceRaw.kind;
+  }
+  const network =
+    evidenceRaw.network === undefined
+      ? undefined
+      : readNetworkId(evidenceRaw.network, `${path}.network`);
+  const txId = readOptionalNonEmptyString(evidenceRaw.txId, `${path}.txId`);
+  const logIndex =
+    evidenceRaw.logIndex === undefined
+      ? undefined
+      : readNonNegativeInteger(evidenceRaw.logIndex, `${path}.logIndex`);
+
+  return {
+    url,
+    ...(eventId === undefined ? {} : { eventId }),
+    ...(kind === undefined ? {} : { kind }),
+    ...(network === undefined ? {} : { network }),
+    ...(txId === undefined ? {} : { txId }),
+    ...(logIndex === undefined ? {} : { logIndex }),
+  };
+}
+
 export function parseUnsignedResearchSignal(input: unknown): UnsignedResearchSignal {
   const raw = readObject(input, 'signal.payload');
-  if (raw.serializationVersion !== SIGNAL_SERIALIZATION_VERSION) {
+  const serializationVersion = raw.serializationVersion;
+  if (
+    serializationVersion !== SIGNAL_SERIALIZATION_VERSION &&
+    serializationVersion !== SIGNAL_SERIALIZATION_VERSION_V2
+  ) {
     throw new TypeError(
-      `signal.payload.serializationVersion must be "${SIGNAL_SERIALIZATION_VERSION}"`,
+      `signal.payload.serializationVersion must be "${SIGNAL_SERIALIZATION_VERSION}" or "${SIGNAL_SERIALIZATION_VERSION_V2}"`,
     );
   }
 
@@ -138,15 +185,23 @@ export function parseUnsignedResearchSignal(input: unknown): UnsignedResearchSig
     );
   }
 
-  const evidenceRaw = readObject(raw.evidence, 'signal.payload.evidence');
-  const evidenceNetwork =
-    evidenceRaw.network === undefined
-      ? undefined
-      : readNetworkId(evidenceRaw.network, 'signal.payload.evidence.network');
-  const evidenceTxId = readOptionalNonEmptyString(
-    evidenceRaw.txId,
-    'signal.payload.evidence.txId',
-  );
+  const evidence = parseSignalEvidenceRef(raw.evidence, 'signal.payload.evidence');
+
+  let linkedEvidence: SignalEvidenceRef[] | undefined;
+  if (serializationVersion === SIGNAL_SERIALIZATION_VERSION) {
+    if (raw.linkedEvidence !== undefined) {
+      throw new TypeError('kantora.signal.v1 signals cannot include linkedEvidence');
+    }
+  } else {
+    if (!Array.isArray(raw.linkedEvidence) || raw.linkedEvidence.length === 0) {
+      throw new TypeError(
+        'kantora.signal.v2 signals require a non-empty linkedEvidence array',
+      );
+    }
+    linkedEvidence = raw.linkedEvidence.map((item, idx) =>
+      parseSignalEvidenceRef(item, `signal.payload.linkedEvidence[${String(idx)}]`),
+    );
+  }
 
   const inferenceRaw = readObject(raw.inference, 'signal.payload.inference');
   const costRaw = readObject(inferenceRaw.cost, 'signal.payload.inference.cost');
@@ -160,7 +215,7 @@ export function parseUnsignedResearchSignal(input: unknown): UnsignedResearchSig
   }
 
   return {
-    serializationVersion: SIGNAL_SERIALIZATION_VERSION,
+    serializationVersion,
     signalId: readNonEmptyString(raw.signalId, 'signal.payload.signalId'),
     eventId: readNonEmptyString(raw.eventId, 'signal.payload.eventId'),
     dataSource: readDataSource(raw.dataSource, 'signal.payload.dataSource'),
@@ -173,11 +228,8 @@ export function parseUnsignedResearchSignal(input: unknown): UnsignedResearchSig
     asset: parseEventAssetRef(raw.asset, 'signal.payload.asset'),
     outcome,
     summary: readNonEmptyString(raw.summary, 'signal.payload.summary'),
-    evidence: {
-      url: readHttpUrl(evidenceRaw.url, 'signal.payload.evidence.url'),
-      ...(evidenceNetwork === undefined ? {} : { network: evidenceNetwork }),
-      ...(evidenceTxId === undefined ? {} : { txId: evidenceTxId }),
-    },
+    evidence,
+    ...(linkedEvidence === undefined ? {} : { linkedEvidence }),
     observedAt,
     issuedAt,
     expiresAt,
@@ -250,7 +302,7 @@ export function parseSignalVerificationKey(input: unknown): SignalVerificationKe
 
 export function canonicalizeSignalPayload(payload: UnsignedResearchSignal): string {
   const validated = parseUnsignedResearchSignal(payload);
-  return `${SIGNAL_SERIALIZATION_VERSION}\n${canonicalizeJson(validated)}`;
+  return `${validated.serializationVersion}\n${canonicalizeJson(validated)}`;
 }
 
 export async function signResearchSignal(

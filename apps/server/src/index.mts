@@ -11,12 +11,20 @@ import {
 } from './identity/agent-directory.mts';
 import { createOwnerAuthResolver } from './http/owner-auth.mts';
 import { createResearchHttpHandler } from './http/research-routes.mts';
+import {
+  createEthereumMainnetClient,
+  DEFAULT_ETHEREUM_KNOWN_ASSETS,
+} from './ingestion/ethereum-client.mts';
 import { createHederaMirrorClient } from './ingestion/live-fetchers.mts';
+import { handleManualImport } from './ingestion/manual-import.mts';
 import {
   bootstrapConfiguredLiveSources,
   createDurableIngestionRunner,
 } from './ingestion/worker-runner.mts';
-import { createXApiClient } from './ingestion/x-client.mts';
+import {
+  createXApiClient,
+  XReadBudgetTracker,
+} from './ingestion/x-client.mts';
 import { createResearchModule } from './modules/research.mts';
 import { createTraderModule } from './modules/trader.mts';
 import { createTreasuryModule } from './modules/treasury.mts';
@@ -77,8 +85,12 @@ async function start(): Promise<void> {
     config.xBearerToken === undefined
       ? undefined
       : createXApiClient({ bearerToken: config.xBearerToken });
+  const xReadBudget = new XReadBudgetTracker(config.xMaxReadPostsPerDay);
   const mirrorClient = createHederaMirrorClient({
     baseUrl: config.hederaManifest.mirrorNodeUrl,
+  });
+  const ethereumClient = createEthereumMainnetClient({
+    rpcUrl: config.ethereumMainnetRpcUrl,
   });
 
   const ingestionRunner = createDurableIngestionRunner({
@@ -86,11 +98,18 @@ async function start(): Promise<void> {
     ingestionStore,
     mirrorClient,
     supportedPools: config.supportedHederaPools,
+    ethereumClient,
+    supportedEthereumPools: config.supportedEthereumPools,
+    ethereumKnownAssets: DEFAULT_ETHEREUM_KNOWN_ASSETS,
     fetchTimeoutMs: config.ingestionFetchTimeoutMs,
     ...(xClient === undefined
       ? {}
       : {
           fetchXTimeline: (xUserId, params) => xClient.fetchUserTimeline(xUserId, params),
+          searchXRecent: (params) => xClient.searchRecentPosts(params),
+          xSearchTerms: config.xSearchTerms,
+          xPriorityHandles: config.xPriorityHandles,
+          xReadBudget,
         }),
   });
 
@@ -195,6 +214,7 @@ async function start(): Promise<void> {
       ? (now: Date) =>
           publishEligibleOffersForLiveEvents({
             ingestionStore,
+            trustedSources,
             x402Service,
             recipientAccountId: researchRecipient,
             paymentAsset: config.research.offerPaymentAsset,
@@ -293,6 +313,19 @@ async function start(): Promise<void> {
         : {
             resolveXHandle: async (handle) => (await xClient.resolveHandleToUser(handle)).user,
           }),
+      importManualRecord: (body, auth) =>
+        handleManualImport(body, auth, {
+          trustedSources,
+          ingestionStore,
+          mirrorClient,
+          ethereumClient,
+          supportedHederaPools: config.supportedHederaPools,
+          supportedEthereumPools: config.supportedEthereumPools,
+          ethereumKnownAssets: DEFAULT_ETHEREUM_KNOWN_ASSETS,
+          ...(xClient === undefined
+            ? {}
+            : { fetchXPostById: (postId) => xClient.fetchPostById(postId) }),
+        }),
       ...(topUps === undefined ? {} : { createTopUp: (input: unknown) => topUps.schedule(input) }),
     }),
     sourceStaleThresholdMs: config.sourceStaleThresholdMs,

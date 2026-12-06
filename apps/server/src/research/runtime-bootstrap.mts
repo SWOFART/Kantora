@@ -18,8 +18,13 @@ import {
   type SignalVerificationKey,
 } from '../../../../packages/contracts/src/signed-signals.mts';
 import type { DurableIngestionStore } from '../ingestion/event-store.mts';
+import type { TrustedSourceStore } from '../ingestion/trusted-sources.mts';
 import type { SupportedPoolConfig } from '../ingestion/wallet-activity.mts';
 import { toHederaCaip2Network, toHederaX402Asset } from './blocky402-facilitator.mts';
+import {
+  buildTwoSourceSignalEvidence,
+  correlateEventsWithAttribution,
+} from './evidence-correlation.mts';
 import { ResearchKeyRing } from './signer.mts';
 import type { ResearchX402Service } from './x402-service.mts';
 
@@ -56,6 +61,7 @@ export interface ResearchRuntimeConfig {
 
 export interface PublishEligibleOffersOptions {
   ingestionStore: DurableIngestionStore;
+  trustedSources?: TrustedSourceStore;
   x402Service: ResearchX402Service;
   recipientAccountId: string;
   paymentAsset: string;
@@ -201,6 +207,13 @@ export async function publishEligibleOffersForLiveEvents(
 ): Promise<{ publishedCount: number; activeOfferCount: number }> {
   const nowMs = (options.now ?? new Date()).getTime();
   const events = await options.ingestionStore.listEvents({ dataSource: 'live' });
+  const correlations =
+    options.trustedSources === undefined
+      ? undefined
+      : correlateEventsWithAttribution({
+          events,
+          links: await options.trustedSources.listAttributionLinks('live'),
+        });
   let publishedCount = 0;
 
   for (const event of events) {
@@ -209,11 +222,19 @@ export async function publishEligibleOffersForLiveEvents(
     }
     const offerId = `offer:${event.id}`;
     const existing = options.x402Service.getOffer(offerId);
-    if (existing !== undefined && Date.parse(existing.expiresAt) > nowMs) {
+    const linkedEvidence = buildTwoSourceSignalEvidence(event, correlations?.get(event.id) ?? []);
+    if (
+      existing !== undefined &&
+      Date.parse(existing.expiresAt) > nowMs &&
+      linkedEvidence.length === 0
+    ) {
       continue;
     }
 
-    const expiresAt = new Date(nowMs + options.offerTtlSeconds * 1000).toISOString();
+    const expiresAt =
+      existing !== undefined && Date.parse(existing.expiresAt) > nowMs
+        ? existing.expiresAt
+        : new Date(nowMs + options.offerTtlSeconds * 1000).toISOString();
     options.x402Service.publishOffer({
       offerId,
       event,
@@ -224,8 +245,11 @@ export async function publishEligibleOffersForLiveEvents(
       network: options.network,
       recipient: options.recipientAccountId,
       expiresAt,
+      ...(linkedEvidence.length > 0 ? { linkedEvidence } : {}),
     });
-    publishedCount += 1;
+    if (existing === undefined || Date.parse(existing.expiresAt) <= nowMs) {
+      publishedCount += 1;
+    }
   }
 
   const activeOfferCount = options.x402Service
