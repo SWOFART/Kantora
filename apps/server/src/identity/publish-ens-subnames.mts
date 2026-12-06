@@ -88,8 +88,8 @@ async function main(): Promise<void> {
     // The parent address is the owner’s ENS profile address.
     evmAddressBinding: agent.ensName === directory.rootDomain ? null : agent.bindings.evmAddress,
     sepoliaWalletAddress: agent.ensName === directory.rootDomain ? null :
-      directoryConfig.agents.find((entry) => `${entry.subnameLabel}.${directory.rootDomain}` === agent.ensName)
-        ?.sepoliaWalletAddress ?? null,
+      directoryConfig.agents.find((entry) => entry.subnameLabel !== null &&
+        `${entry.subnameLabel}.${directory.rootDomain}` === agent.ensName)?.sepoliaWalletAddress ?? null,
     scopedUpdater: agent.updatePermissions.scopedUpdater,
     allowedKeys: agent.updatePermissions.allowedKeys,
   })).filter((agent) => !addressesOnly || agent.sepoliaWalletAddress !== null);
