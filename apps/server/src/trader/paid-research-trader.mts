@@ -5,7 +5,7 @@ import {
   readPositiveBaseUnits,
   sha256Hex,
 } from '../../../../packages/contracts/src/canonical-json.mts';
-import type { DecisionIdentity } from '../../../../packages/contracts/src/event-decision-reads.mts';
+import type { DecisionIdentity, TreasuryPermitEvidence } from '../../../../packages/contracts/src/event-decision-reads.mts';
 import { parseKantoraEvent, toEventReadProjection, type KantoraEvent } from '../../../../packages/contracts/src/events.mts';
 import type {
   ResearchSignalOffer,
@@ -60,7 +60,7 @@ type PurchaseOutcome =
   | { status: 'FAILED'; reason?: 'RESEARCH_PAYMENT_FAILED' | 'RESEARCH_RESERVATION_REJECTED' | 'OPERATOR_PAUSED' }
   | { status: 'PURCHASED'; response: ResearchSignalPurchaseResponse };
 
-// Each amount uses the SaucerSwap output asset's base units.
+// Each amount uses the execution output asset's base units.
 interface BenefitEstimate {
   grossBenefitBaseUnits: string;
   researchCostBaseUnits: string;
@@ -86,13 +86,16 @@ export interface SwapIntent {
   action: 'EXECUTE' | 'RESIZE';
 }
 
-interface SwapReceipt {
+export interface SwapReceipt {
   transactionId: string;
   settledAt?: string;
   actualInBaseUnits?: string;
   actualOutBaseUnits: string;
   fee: { asset: string; amountBaseUnits: string };
   evidenceUrl: string;
+  venue?: 'saucerswap-v2' | 'uniswap-v4';
+  network?: string;
+  treasuryPermit?: TreasuryPermitEvidence;
 }
 
 export type SwapOutcome =
@@ -273,7 +276,9 @@ async function resolveSwap(
 
   const receipt = outcome.receipt;
   try {
-    if (receipt.transactionId !== intent.transactionId
+    const matchingTxId = receipt.transactionId === intent.transactionId
+      || (intent.transactionId.startsWith('evm:') && /^0x[0-9a-f]{64}$/i.test(receipt.transactionId));
+    if (!matchingTxId
       || BigInt(readPositiveBaseUnits(receipt.actualOutBaseUnits, 'swap receipt output')) < BigInt(intent.minimumOutBaseUnits)) {
       return record;
     }
@@ -320,7 +325,8 @@ async function evaluateTrade(
 
   const { quotes, validUntilMs } = market;
   const evaluation: Evaluation = { budget, quotes, ...signalDetails };
-  const output = BigInt(quotes.saucerSwap.amountOutBaseUnits);
+  const execQuote = quotes.execution ?? quotes.saucerSwap;
+  const output = BigInt(execQuote.amountOutBaseUnits);
   const minimumOutBaseUnits = String(output * BigInt(10_000 - input.maxSlippageBps) / 10_000n);
   if (minimumOutBaseUnits === '0') {
     return skip(record, 'MINIMUM_OUTPUT_TOO_SMALL', adapters, evaluation);
@@ -359,7 +365,7 @@ async function evaluateTrade(
   const intent: SwapIntent = {
     decisionId: decision.id,
     transactionId,
-    quote: quotes.saucerSwap,
+    quote: execQuote,
     minimumOutBaseUnits,
     deadline: new Date(deadlineMs).toISOString(),
     action: amount < BigInt(input.requestedAmountBaseUnits) ? 'RESIZE' : 'EXECUTE',

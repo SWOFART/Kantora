@@ -18,7 +18,9 @@ function quoteView(quote: TradeQuote): PublicDecisionQuote {
 }
 
 export const publicQuotes = (quotes: MarketQuotes) => ({
-  reference: quoteView(quotes.reference), saucerSwap: quoteView(quotes.saucerSwap),
+  reference: quoteView(quotes.reference),
+  saucerSwap: quoteView(quotes.saucerSwap),
+  ...(quotes.execution === undefined ? {} : { execution: quoteView(quotes.execution) }),
 });
 
 export function projectDecisionEvidence(record: PaidTradeRecord): DecisionEvidence {
@@ -26,8 +28,14 @@ export function projectDecisionEvidence(record: PaidTradeRecord): DecisionEviden
   const publicationPermission = record.researchPublication?.permitted === true;
   const current = 'evaluation' in record ? record.evaluation : undefined;
   const skipReason = phase === 'COMPLETE' && record.result.action === 'SKIP' ? record.result.reason : undefined;
+  const maybeInput = baseline.input as { market?: { executionVenue?: 'saucerswap-v2' | 'uniswap-v4'; uniswapExecution?: { network?: string } } } | undefined;
+  const market = maybeInput?.market;
+  const executionVenue = market?.executionVenue;
+  const executionNetwork = executionVenue === 'uniswap-v4' ? market?.uniswapExecution?.network : undefined;
   return {
     source: { eventId: record.decision.eventId, url: baseline.event.evidence.url },
+    ...(executionVenue === undefined ? {} : { executionVenue }),
+    ...(executionNetwork === undefined ? {} : { executionNetwork }),
     baseline: {
       action: baseline.action, reason: baseline.reason, amountInBaseUnits: baseline.amountInBaseUnits,
       ...(baseline.quotes === undefined ? {} : { quotes: publicQuotes(baseline.quotes) }),

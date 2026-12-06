@@ -3,7 +3,10 @@ import type { PostgresTraderDecisionStore } from '../persistence/postgres-trader
 
 export function createTraderModule(
   store?: Pick<PostgresTraderDecisionStore, 'materializeLiveCandidates'>,
-  runtime?: { runCycle(): Promise<{ attempted: number; completed: number; errors: number }> },
+  runtime?: {
+    runCycle(): Promise<{ attempted: number; completed: number; errors: number }>;
+    executionVenues?: readonly string[];
+  },
   attestor?: { runCycle(): Promise<number> },
 ): RuntimeModule {
   return {
@@ -25,6 +28,7 @@ export function createTraderModule(
           newCandidates,
           attestationsConfirmed: attestationsConfirmed ?? 0,
           tradingConfigured: runtime !== undefined,
+          ...(runtime?.executionVenues === undefined ? {} : { executionVenues: runtime.executionVenues }),
           ...(trading === undefined ? {} : {
             evaluated: trading.attempted, completed: trading.completed, tradingErrors: trading.errors,
           }),

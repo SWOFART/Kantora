@@ -173,3 +173,103 @@ export function createLiveQuoteProvider(config: LiveQuoteConfig, fetchImpl?: typ
     },
   };
 }
+
+export interface EvmLiveQuoteConfig {
+  market: TradingMarket;
+  reference: { rpcUrl: string; quoter: string; pool: UniswapPool };
+  execution: { rpcUrl: string; quoter: string; pool: UniswapPool; expectedGasFeeWei: string };
+}
+
+function validateV4Side(
+  side: string,
+  pool: UniswapPool,
+  route: QuoteRoute,
+): boolean {
+  const zeroForOne = route.input.address.toLowerCase() === pool.currency0.toLowerCase();
+  const input = address(route.input.address, `${side}.input`, true);
+  const output = address(route.output.address, `${side}.output`, true);
+  const expected = zeroForOne ? [pool.currency0, pool.currency1] : [pool.currency1, pool.currency0];
+  if (
+    uniswapPoolId(pool) !== route.poolId.toLowerCase()
+    || input !== expected[0].toLowerCase()
+    || output !== expected[1].toLowerCase()
+    || route.chainId === HEDERA_TESTNET_CHAIN_ID
+  ) {
+    throw new TypeError(`Invalid Uniswap v4 ${side} route`);
+  }
+  return zeroForOne;
+}
+
+export function createUniswapV4LiveQuoteProvider(
+  config: EvmLiveQuoteConfig,
+  fetchImpl?: typeof fetch,
+): QuoteProvider {
+  const { reference, uniswapExecution } = config.market;
+  if (config.market.executionVenue !== 'uniswap-v4' || uniswapExecution === undefined) {
+    throw new TypeError('Uniswap v4 live quote provider requires executionVenue=uniswap-v4 and uniswapExecution route');
+  }
+  const refRpc = createReadOnlyRpc(config.reference.rpcUrl, fetchImpl);
+  const execRpc = createReadOnlyRpc(config.execution.rpcUrl, fetchImpl);
+  const refZeroForOne = validateV4Side('reference', config.reference.pool, reference);
+  const execZeroForOne = validateV4Side('execution', config.execution.pool, uniswapExecution);
+  const refQuoter = address(config.reference.quoter, 'reference.quoter');
+  const execQuoter = address(config.execution.quoter, 'execution.quoter');
+  const expectedGasFeeWei = readPositiveBaseUnits(config.execution.expectedGasFeeWei, 'execution.expectedGasFeeWei');
+
+  async function quoteSingleV4(
+    rpc: ReturnType<typeof createReadOnlyRpc>,
+    quoter: string,
+    pool: UniswapPool,
+    zeroForOne: boolean,
+    route: QuoteRoute,
+    amountInBaseUnits: string,
+    fee: { asset: string; amountBaseUnits: string },
+  ): Promise<TradeQuote> {
+    const amount = BigInt(readPositiveBaseUnits(amountInBaseUnits, 'quote input'));
+    const block = await blockFor(rpc, route.chainId);
+    const data = v4.encodeFunctionData('quoteExactInputSingle', [[pool, zeroForOne, amount, pool.hookData]]);
+    const result = v4.decodeFunctionResult(
+      'quoteExactInputSingle',
+      hex(await rpc('eth_call', [{ to: quoter, data }, block.blockNumber]), 'Uniswap quote'),
+    );
+    return {
+      route,
+      ...block,
+      amountInBaseUnits,
+      amountOutBaseUnits: String(uint(result[0], 'Uniswap output')),
+      poolFeePips: pool.fee,
+      gasEstimate: String(uint(result[1], 'Uniswap gas estimate')),
+      fee,
+    };
+  }
+
+  return {
+    async quote(venue, route, amountInput): Promise<TradeQuote> {
+      if (venue !== 'uniswap-v4') {
+        throw new Error('Uniswap v4 provider only quotes uniswap-v4 routes');
+      }
+      if (route.poolId === uniswapExecution.poolId && route.chainId === uniswapExecution.chainId) {
+        assertRoute(route, uniswapExecution);
+        return quoteSingleV4(
+          execRpc,
+          execQuoter,
+          config.execution.pool,
+          execZeroForOne,
+          uniswapExecution,
+          amountInput,
+          { asset: 'ETH', amountBaseUnits: readDecimalBaseUnits(expectedGasFeeWei, 'expected gas fee') },
+        );
+      }
+      assertRoute(route, reference);
+      return quoteSingleV4(
+        refRpc,
+        refQuoter,
+        config.reference.pool,
+        refZeroForOne,
+        reference,
+        amountInput,
+        { asset: 'ETH', amountBaseUnits: '0' },
+      );
+    },
+  };
+}
