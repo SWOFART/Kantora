@@ -14,6 +14,7 @@ import { DirectXStore, runDirectXCycle } from './direct-x.mts';
 import { createLiveQuoteProvider } from './live-quotes.mts';
 import { runPaidResearchTrade, type PaidTraderAdapters, type ResearchOrder } from './paid-research-trader.mts';
 import type { parseTradingRuntimeConfig } from './runtime-config.mts';
+import { createTestnetBenefitEstimator } from './testnet-benefit.mts';
 
 type Settings = ReturnType<typeof parseTradingRuntimeConfig>;
 
@@ -68,6 +69,11 @@ export async function createTradingRuntime(args: {
   const { settings, manifest, decisions, events, paused, x402, keyRing } = args;
   const fetchImpl = args.fetchImpl ?? globalThis.fetch;
   const now = args.now ?? (() => new Date());
+  const reward = settings.testnetReward;
+  const estimateReward = reward && createTestnetBenefitEstimator({
+    ...reward, maxReferenceShortfallBps: settings.trade.maxReferenceShortfallBps,
+    fetchImpl, nowMs: () => now().getTime(),
+  });
   const treasury = new PostgresTreasuryStore(args.db);
   const direct = new DirectXStore(args.db);
   const scope = { network: 'hedera-testnet', payer: settings.payer };
@@ -147,18 +153,21 @@ export async function createTradingRuntime(args: {
         };
       },
       async estimate({ signal, quotes: snapshots, researchReceipt, minimumOutBaseUnits }) {
+        const request = {
+          eventId: signal.payload.eventId, outcome: signal.payload.outcome, snapshots, minimumOutBaseUnits,
+          priceBaseUnits: researchReceipt.amountBaseUnits, paymentAsset: researchReceipt.asset,
+          outputAsset: settings.outputTokenId,
+        };
         try {
+          if (estimateReward) return await estimateReward(request);
+          if (settings.benefitUrl === undefined) return undefined;
           const response = readObject(await json(settings.benefitUrl, fetchImpl, {
             method: 'POST',
             headers: {
               'content-type': 'application/json',
               ...(args.benefitToken ? { authorization: `Bearer ${args.benefitToken}` } : {}),
             },
-            body: JSON.stringify({
-              eventId: signal.payload.eventId, outcome: signal.payload.outcome, snapshots, minimumOutBaseUnits,
-              priceBaseUnits: researchReceipt.amountBaseUnits, paymentAsset: researchReceipt.asset,
-              outputAsset: settings.outputTokenId,
-            }),
+            body: JSON.stringify(request),
           }), 'benefit estimate');
           const validUntil = readIsoUtcTimestamp(response.validUntil, 'estimate expiry');
           if (response.eventId !== signal.payload.eventId || response.outputAsset !== settings.outputTokenId
@@ -186,8 +195,10 @@ export async function createTradingRuntime(args: {
   return {
     close: gateway.close,
     async runCycle() {
-      const queued = await decisions.listRunnableEvents('recover');
-      const ready = paused() ? [] : await decisions.listRunnableEvents('evaluate');
+      const recoverable = await decisions.listRunnableEvents('recover');
+      const queued = reward ? recoverable.filter((eventId) => eventId === reward.eventId) : recoverable;
+      const candidates = paused() ? [] : await decisions.listRunnableEvents('evaluate');
+      const ready = reward ? candidates.filter((eventId) => eventId === reward.eventId) : candidates;
       let completed = 0;
       let errors = 0;
       for (const eventId of [...queued, ...ready]) {
@@ -206,7 +217,7 @@ export async function createTradingRuntime(args: {
         ...settings.trade, store: direct, quotes, market: settings.quotes.market,
         amountInBaseUnits: settings.trade.requestedAmountBaseUnits,
         inputTokenId: settings.inputTokenId, outputTokenId: settings.outputTokenId,
-        allocate: gateway.allocateTransactionId, paused, now,
+        allocate: gateway.allocateTransactionId, paused: () => reward !== undefined || paused(), now,
         capacity: async () => {
           const { balance: available, perActionLimit } = await treasury.readCapacity(scope, settings.inputTokenId);
           const liquidity = BigInt(settings.liquidityBaseUnits);

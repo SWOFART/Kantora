@@ -86,6 +86,7 @@ export function parseTradingRuntimeConfig(input: unknown, manifest: HederaDeploy
     throw new TypeError('research.publicationPermission must be boolean');
   }
   const price = readPositiveBaseUnits(researchConfig.priceBaseUnits, 'research.priceBaseUnits');
+  const paymentFeeBaseUnits = readPositiveBaseUnits(researchConfig.feeCapBaseUnits, 'research.feeCapBaseUnits');
   const rawPaymentAsset = readNonEmptyString(researchConfig.paymentAsset, 'research.paymentAsset');
   const paymentAsset = rawPaymentAsset === 'HBAR' ? rawPaymentAsset : readHederaEntityId(rawPaymentAsset, 'research.paymentAsset');
   if (paymentAsset !== 'HBAR' && (!trader.associatedTokenIds.includes(paymentAsset)
@@ -124,12 +125,25 @@ export function parseTradingRuntimeConfig(input: unknown, manifest: HederaDeploy
   if (![inputTokenId, 'HBAR', paymentAsset].every((asset) => limits.has(asset))) {
     throw new TypeError('Configure funding limits for the swap input, research payment and HBAR fees');
   }
+  const reward = config.testnetReward === undefined ? undefined : readObject(config.testnetReward, 'testnetReward');
+  const testnetReward = reward && {
+    eventId: readNonEmptyString(reward.eventId, 'testnetReward.eventId'),
+    commitment: readNonEmptyString(reward.commitment, 'testnetReward.commitment'),
+  };
+  if (testnetReward && (direction !== 'BUY' || trade.requestedAmountBaseUnits !== '1000'
+    || inputTokenId !== '0.0.429274' || outputTokenId !== '0.0.15058' || paymentAsset !== inputTokenId
+    || trade.maxSlippageBps !== 200 || BigInt(expectedFeeBaseUnits) > 50_000_000n
+    || BigInt(paymentFeeBaseUnits) > 10_000_000n
+    || price !== '50000' || trade.research.remainingBudgetBaseUnits !== '50000')) {
+    throw new TypeError('Testnet reward mode requires the bounded 0.001 USDC buy and one 0.05 USDC Research offer');
+  }
   return {
     quotes, trade, limits, inputTokenId, outputTokenId, paymentAsset,
     liquidityBaseUnits: readPositiveBaseUnits(execution.liquidityCapBaseUnits, 'execution.liquidityCapBaseUnits'),
-    paymentFeeBaseUnits: readPositiveBaseUnits(researchConfig.feeCapBaseUnits, 'research.feeCapBaseUnits'),
+    paymentFeeBaseUnits,
     gas: readPositiveInteger(execution.gas, 'execution.gas'),
-    benefitUrl: url(config.benefitUrl, 'benefitUrl'),
+    benefitUrl: testnetReward === undefined ? url(config.benefitUrl, 'benefitUrl') : undefined,
+    testnetReward,
     payer: trader.accountId, payerEvmAddress: trader.evmAddress, recipient: research.accountId,
   };
 }
