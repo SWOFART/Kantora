@@ -219,3 +219,71 @@ details[open] summary > svg { transform: rotate(180deg); }
   max-width: 220px;
   width: 100%;
 }
+.status-strip {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.owner-bar {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 16px;
+}
+.owner-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.owner-bar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 550;
+}
+.owner-bar-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.source-actions, .policy-panel {
+  border-top: 1px solid var(--line);
+  padding: 13px 18px;
+  display: grid;
+  gap: 10px;
+}
+.source-actions-row, .policy-header, .inline-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.policy-header { justify-content: space-between; }
+.policy-panel dl { margin-top: 2px; border: 1px solid var(--line); border-radius: 8px; }
+.policy-muted { margin: 0; color: var(--muted); font-size: 13px; }
+.policy-form { margin-top: 6px; }
+.setup-form label.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 500;
+}
+.setup-form label.checkbox-row input[type=checkbox] {
+  width: 17px;
+  height: 17px;
+  min-height: 17px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+}
+.inline-row > label { flex: 1 1 180px; }
+.danger-button { background: #8c1d18; border-color: #8c1d18; color: white; }
+.danger-button:hover { background: #6b1511; }
+.agent-search-panel { border-top: 0; display: grid; gap: 14px; }
+.agent-search label { display: grid; gap: 6px; font-weight: 600; }
+.agent-search input {
+  font: inherit; font-weight: 400; color: inherit; background: white;
+  padding: 10px 12px; min-height: 44px; flex: 1 1 240px; border: 1px solid #a7a7a7; border-radius: 6px;
+}
+.agent-result { margin-top: 2px; }
+
