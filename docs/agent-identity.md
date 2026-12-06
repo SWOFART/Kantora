@@ -9,7 +9,19 @@ Kantora registers its ENS names on Ethereum Sepolia (chain ID 11155111). The own
 | `trader.kantora.eth` | Trader | `0.0.11754702` |
 | `treasury.kantora.eth` | Treasury | `0.0.11754701` |
 
-The parent keeps its own ETH address. The agent subnames publish the EVM counterparts of their Hedera accounts as coin type 60 records in the Sepolia resolvers. The DeFi payment network remains Hedera testnet and is identified by the `kantora.payment` text record.
+The parent keeps its own ETH address. Kantora reads the chain-specific Hedera Testnet address first and supports the original coin type 60 bindings during migration. The DeFi payment network for x402 remains Hedera Testnet and is identified by the `kantora.payment` text record.
+
+## Publish the Trader swap wallet
+
+Deploy the updated reader before signing the Trader address transaction. Prepare it with `pnpm ens:publish --prepare --addresses-only`. The owner signs one transaction that sets three address records on Sepolia.
+
+| Record | Purpose | Address |
+| --- | --- | --- |
+| `2147483944` | Hedera Testnet account `0.0.11754702` | `0x0000000000000000000000000000000000b35cce` |
+| `2158638759` | Ethereum Sepolia swap wallet | `0xdfc925b3d2f5cc71896351b5442cd98c633badbf` |
+| `60` | ETH lookup on the Sepolia ENS deployment | `0xdfc925b3d2f5cc71896351b5442cd98c633badbf` |
+
+Confirm that `pnpm ens:publish --verify --addresses-only` reports a match and that the Trader API still returns the Hedera address with `bindings.verified: true`. Test name resolution in the intended wallet on Sepolia and compare the resulting full recipient address before using it. Wallets that resolve names only from Ethereum Mainnet can return a different result.
 
 ## Verify the ENSv2 launch
 

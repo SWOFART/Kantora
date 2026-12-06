@@ -58,6 +58,7 @@
     },
     {
       "subnameLabel": "trader",
+      "sepoliaWalletAddress": "0xDfC925B3d2f5Cc71896351B5442CD98c633bAdbf",
       "role": "trader",
       "displayName": "Kantora Trader Agent",
       "description": "Evaluates signed research against Uniswap v4 reference quotes and SaucerSwap V2 executable quotes, enforcing slippage and budget bounds.",
